@@ -57,21 +57,35 @@ redhawk c2 [--host H] [--port P] [--token T]
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 `shellcode` (msfvenom), `msf`, `msf-handler`.
 
-## TUI keys
+## Interactive console
+
+`redhawk` is a single-pane console in the msfconsole style: output above, one
+prompt below. Commands are typed, not selected from panels, so there is no
+input mode to switch in or out of.
 
 ```text
-Tab / Shift+Tab   switch panel
-i or /            input mode
-Esc               leave input mode
-Enter             run
-p                 cycle nmap profile (Scan panel)
-s / x             start / stop C2 listener (C2 panel)
-Up/Down/PgUp/PgDn scroll
-c                 clear output
-q                 quit
+recon <target>                      whois, DNS, subdomain sweep
+ports <target> [top-N]              native connect scan, default 1000
+scan <target> [profile]             nmap scan, default `quick`
+profiles                            list nmap profiles
+web <url> [dirs=wordlist]           nikto-style checks or dir brute-force
+payload <kind> <lhost> <lport> [out]
+msfvenom <lhost> <lport> [payload] [format] [out]
+listener <lhost> <lport> [payload]
+exfil <dir> [out]                   gzip + AES-256-GCM bundle
+decrypt <archive> [out]
+services <port|name>
+c2 start [host:port] | stop | status | agents | tasks
+c2 run <agent|all> <command>
+clear                               clear output
+quit                                exit
 ```
 
-## Panels
+Keys: `Enter` run, `Tab` complete, `Up`/`Down` history, `PgUp`/`PgDn` scroll,
+`Esc` clear line, `Ctrl-C` quit, `Ctrl-L` clear output. Long jobs run in a
+background thread; the status bar reads `busy` until they finish.
+
+## How the pieces work
 
 - **Recon** — raw WHOIS over TCP/43 with referral following, system-resolver
   A/AAAA records, NS/MX/TXT via `nslookup`, and a 12-thread subdomain sweep
@@ -92,10 +106,10 @@ q                 quit
 - **Exfil** — walks a directory, SHA-256 hashes each file, bundles to JSON,
   gzips, encrypts with AES-256-GCM, writes a `RHX1` container. Key comes from
   `REDHAWK_EXFIL_KEY` (64 hex chars) or `exfil.key` in the data directory.
-- **C2** — HTTP listener with mandatory token auth when started from the TUI.
-  `POST /c2/checkin`, `/c2/result`, `/c2/upload`, `GET /api/status`,
+- **C2** — HTTP listener with mandatory token auth when started from the
+  console. `POST /c2/checkin`, `/c2/result`, `/c2/upload`, `GET /api/status`,
   `GET /api/agents`, `GET /api/tasks`, `POST /api/task`. Agent tasks and their
-  results are rendered in the panel. Upload filenames are reduced to their
+  results are rendered by `c2 tasks`. Upload filenames are reduced to their
   basename and stripped of stream separators before touching disk.
 
 ## Data

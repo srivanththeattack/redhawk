@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - TUI panels: `Ports` and `Web`.
 
 ### Changed
+- **Console interface.** The tabbed TUI is replaced by an msfconsole-style
+  single prompt: type `recon`, `ports`, `scan`, `web`, `payload`, `exfil`, `c2`
+  directly. No input mode to enter or leave, Tab completes commands, Up/Down
+  recall history. Same operations remain available as subcommands.
 - Top-1000 loopback sweep: ~1.9s in-process (was an nmap process plus parsing).
 
 ### Fixed

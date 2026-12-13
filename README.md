@@ -69,31 +69,36 @@ Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 `shellcode` (msfvenom), `msf` (msfvenom command), `msf-handler` (resource
 script).
 
-## TUI
+## Interactive console
+
+`redhawk` opens a single-pane console modelled on msfconsole: one scrolling
+output area and one prompt. Every action is a typed command, so there is no
+mode switch and no panel state.
 
 ```text
-Tab / Shift+Tab   switch panel
-i or /            input mode
-Esc               leave input mode
-Enter             run
-p                 cycle nmap profile (Scan panel)
-s / x             start / stop C2 listener (C2 panel)
-Up/Down/PgUp/PgDn scroll
-c                 clear output
-q                 quit
+recon <target>                      whois, DNS, subdomain sweep
+ports <target> [top-N]              native connect scan, default 1000
+scan <target> [profile]             nmap scan, default `quick`
+profiles                            list nmap profiles
+web <url> [dirs=wordlist]           nikto-style checks or dir brute-force
+payload <kind> <lhost> <lport> [out]
+msfvenom <lhost> <lport> [payload] [format] [out]
+listener <lhost> <lport> [payload]
+exfil <dir> [out]                   gzip + AES-256-GCM bundle
+decrypt <archive> [out]
+services <port|name>                nmap-services lookup
+c2 start [host:port] | stop | status | agents | tasks
+c2 run <agent|all> <command>
+clear                               clear output
+quit                                exit
 ```
 
-Panels:
+Keys: `Enter` run, `Tab` complete, `Up`/`Down` history, `PgUp`/`PgDn` scroll,
+`Esc` clear the line, `Ctrl-C` quit, `Ctrl-L` clear. Long jobs run in the
+background; the status bar shows `busy` until they finish.
 
-| Panel | Input | Behaviour |
-|---|---|---|
-| Recon | domain or IP | WHOIS over TCP/43 with referrals, system resolver A/AAAA, NS/MX/TXT, 12-thread subdomain sweep |
-| Ports | `target [top-N]` | native threaded TCP connect scan over the nmap-services top-ports table |
-| Scan | domain or IP | nmap XML parsed natively; profiles mirror nmap's own flag sets and NSE categories |
-| Web | `url [dirs=wordlist]` | nikto-derived checks (exposed files, missing headers, version banners), threaded brute-force with a wordlist |
-| Payload | `kind lhost lport [outfile]` | reverse shells, msfvenom command, multi/handler script |
-| Exfil | directory | SHA-256 per file, JSON bundle, gzip, AES-256-GCM (`RHX1` container) |
-| C2 | port, then command | token-gated HTTP listener; checkin/result/upload, status, agents, task queue, and results shown in the panel |
+Everything the console does is also a subcommand (`redhawk scan ...`), so the
+same operations work from scripts.
 
 ### Ports and web checks
 
@@ -119,10 +124,10 @@ not installed natively, the scan falls back to `wsl -e nmap`.
 
 ## Security notes
 
-- C2 started from the TUI always requires `X-RedHawk-Token`. The token is
-  generated per listener and shown in the panel. The `redhawk c2` subcommand
-  binds `127.0.0.1` by default; it refuses a non-loopback address unless
-  `--token` is supplied.
+- C2 started from the console always requires `X-RedHawk-Token`. The token is
+  generated per listener and printed. The `redhawk c2` subcommand binds
+  `127.0.0.1` by default; it refuses a non-loopback address unless `--token` is
+  supplied.
 - C2 upload filenames are reduced to a basename and stripped of path/stream
   separators before writing.
 - C2 results are accepted only when the task id exists, belongs to the agent
