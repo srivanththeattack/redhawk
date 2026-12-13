@@ -1,9 +1,10 @@
 //! Console UI, msfconsole-style: one scrolling output pane, one prompt.
 //!
-//! Every action is a typed command, so there is no input mode to get stuck in
-//! and no panel state to keep in sync.
+//! Commands are parsed by [`crate::cli`], the same grammar the binary uses, so
+//! the console and the shell accept identical flags. Only `c2` is handled here
+//! because it owns in-process listener state.
 
-use crate::{c2, exfil, nmap, payload, portscan, recon, services, store, webscan};
+use crate::{c2, cli, store};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Style};
@@ -59,8 +60,8 @@ impl App {
             rx,
             quit: false,
         };
-        app.push_log("redhawk 0.3.0 - terminal red teaming suite".to_string());
-        app.push_log("type `help` for commands; Tab completes; Ctrl-C quits".to_string());
+        app.push_log(format!("redhawk {} - terminal red teaming suite", env!("CARGO_PKG_VERSION")));
+        app.push_log("type `help` for the command reference; Tab completes".to_string());
         app.push_log(String::new());
         app
     }
@@ -129,15 +130,15 @@ impl App {
     }
 
     fn complete(&mut self) {
-        const COMMANDS: &[&str] = &[
-            "help", "?", "scan", "ports", "recon", "web", "payload", "msfvenom", "listener",
-            "exfil", "decrypt", "services", "profiles", "c2", "clear", "quit", "exit",
-        ];
         let first = self.input.split_whitespace().next().unwrap_or("");
         if self.input.contains(' ') || first.is_empty() {
             return;
         }
-        let matches: Vec<&str> = COMMANDS.iter().copied().filter(|c| c.starts_with(first)).collect();
+        let matches: Vec<&str> = cli::COMMANDS
+            .iter()
+            .copied()
+            .filter(|c| c.starts_with(first))
+            .collect();
         match matches.as_slice() {
             [one] => self.input = format!("{one} "),
             [] => {}
@@ -180,295 +181,60 @@ impl App {
     }
 
     fn dispatch(&mut self, line: &str) {
-        let mut parts = line.split_whitespace();
-        let Some(cmd) = parts.next() else { return };
-        let rest: Vec<String> = parts.map(str::to_string).collect();
-
-        match cmd {
-            "help" | "?" => self.push_log(HELP.to_string()),
-            "clear" => self.log.clear(),
-            "quit" | "exit" => self.quit = true,
-            "profiles" => {
-                let mut out = String::new();
-                for p in nmap::profiles() {
-                    out.push_str(&format!("{:<12} {:<38} {}\n", p.id, p.args, p.description));
-                }
-                self.push_log(out.trim_end().to_string());
+        let tokens = match cli::split(line) {
+            Ok(t) => t,
+            Err(e) => {
+                self.push_log(format!("{e}"));
+                return;
             }
-            "services" => {
-                let query = rest.join(" ");
-                if query.is_empty() {
-                    self.push_log("usage: services <port|name>".to_string());
-                    return;
-                }
-                self.push_log(services::format(&services::lookup(&query)).trim_end().to_string());
+        };
+        let (command, _) = cli::route(&tokens);
+        match command {
+            "quit" => {
+                self.quit = true;
+                return;
             }
-            "recon" => {
-                let Some(target) = rest.first().cloned() else {
-                    self.push_log("usage: recon <domain|ip>".to_string());
-                    return;
-                };
-                if !self.begin_busy() {
-                    return;
-                }
-                let tx = self.tx.clone();
-                let _done = JobDone(tx.clone());
-                std::thread::spawn(move || {
-                    let result = recon::run_all(&target);
-                    store::append_history(
-                        "recon",
-                        &target,
-                        &format!(
-                            "{} addresses, {} subdomains",
-                            result.addresses.len(),
-                            result.subdomains.len()
-                        ),
-                    );
-                    let _ = tx.send(Msg::Log(recon::format(&result)));
-                });
+            "clear" => {
+                self.log.clear();
+                return;
             }
-            "ports" => {
-                let Some(target) = rest.first().cloned() else {
-                    self.push_log("usage: ports <target> [top-N]".to_string());
-                    return;
-                };
-                let top = match rest.get(1) {
-                    None => 1000,
-                    Some(s) => match s.parse::<usize>() {
-                        Ok(n) => n,
-                        Err(_) => {
-                            self.push_log("ports: top-N must be a number".to_string());
-                            return;
-                        }
-                    },
-                };
-                if top == 0 || top > 65535 {
-                    self.push_log("ports: top-N must be 1-65535".to_string());
-                    return;
-                }
-                if !self.begin_busy() {
-                    return;
-                }
-                self.push_log(format!("[ports] {target} top-{top}"));
-                let tx = self.tx.clone();
-                let _done = JobDone(tx.clone());
-                std::thread::spawn(move || {
-                    let list = services::top_ports(top, "tcp");
-                    match portscan::scan(&target, &list, 256, Duration::from_millis(500)) {
-                        Ok(report) => {
-                            store::append_history(
-                                "portscan",
-                                &target,
-                                &format!("{} open / {} scanned", report.open.len(), report.scanned),
-                            );
-                            let _ = tx.send(Msg::Log(portscan::format(&report)));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Log(format!("port scan failed: {e:#}")));
-                        }
-                    }
-                });
+            "help" => {
+                self.push_log(cli::HELP.to_string());
+                return;
             }
-            "scan" => {
-                let Some(target) = rest.first().cloned() else {
-                    self.push_log("usage: scan <target> [profile]".to_string());
-                    return;
-                };
-                let id = rest.get(1).map(String::as_str).unwrap_or("quick");
-                let Some(profile) = nmap::profile(id) else {
-                    self.push_log(format!("unknown profile: {id} (try `profiles`)"));
-                    return;
-                };
-                if !self.begin_busy() {
-                    return;
-                }
-                self.push_log(format!("[scan] {target} profile={}", profile.id));
-                let tx = self.tx.clone();
-                let _done = JobDone(tx.clone());
-                std::thread::spawn(move || {
-                    let out = nmap::run(&target, &profile).and_then(|xml| nmap::parse_all(&xml));
-                    match out {
-                        Ok(results) => {
-                            let summary = results
-                                .iter()
-                                .map(|r| r.summary.clone())
-                                .collect::<Vec<_>>()
-                                .join("; ");
-                            store::append_history("scan", &target, &summary);
-                            let _ = tx.send(Msg::Log(nmap::format_all(&results)));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Log(format!("scan failed: {e:#}")));
-                        }
-                    }
-                });
+            "c2" => {
+                self.c2_command(&tokens[1..]);
+                return;
             }
-            "web" => {
-                let Some(url) = rest.first().cloned() else {
-                    self.push_log("usage: web <url> [dirs=wordlist]".to_string());
-                    return;
-                };
-                let wordlist = match rest.iter().find_map(|p| p.strip_prefix("dirs=").map(str::to_string)) {
-                    Some(w) if w.is_empty() => {
-                        self.push_log("web: dirs= needs a wordlist path".to_string());
-                        return;
-                    }
-                    other => other,
-                };
-                if !self.begin_busy() {
-                    return;
-                }
-                self.push_log(format!("[web] {url}"));
-                let tx = self.tx.clone();
-                let _done = JobDone(tx.clone());
-                std::thread::spawn(move || {
-                    let out = match wordlist {
-                        Some(w) => webscan::brute(&url, &w, 16),
-                        None => webscan::check(&url),
-                    };
-                    match out {
-                        Ok(report) => {
-                            store::append_history(
-                                "web",
-                                &url,
-                                &format!(
-                                    "{} findings / {} checks",
-                                    report.findings.len(),
-                                    report.checked
-                                ),
-                            );
-                            let _ = tx.send(Msg::Log(webscan::format(&report)));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Log(format!("web scan failed: {e:#}")));
-                        }
-                    }
-                });
+            "tui" => {
+                self.push_log("already in the console".to_string());
+                return;
             }
-            "payload" => {
-                if rest.len() < 3 {
-                    self.push_log(format!(
-                        "usage: payload <kind> <lhost> <lport> [out]\nkinds: {}",
-                        payload::KINDS.join(", ")
-                    ));
-                    return;
-                }
-                let Ok(port) = rest[2].parse::<u16>() else {
-                    self.push_log("payload: lport must be a number".to_string());
-                    return;
-                };
-                if rest[0] == "shellcode" {
-                    // msfvenom (via wsl on Windows) blocks for an unbounded
-                    // time; run it off the UI thread or Ctrl-C dies with it.
-                    if !self.begin_busy() {
-                        return;
-                    }
-                    let kind = rest[0].clone();
-                    let lhost = rest[1].clone();
-                    let tx = self.tx.clone();
-                    let _done = JobDone(tx.clone());
-                    self.push_log(format!("[payload] {kind} {lhost}:{port}"));
-                    std::thread::spawn(move || {
-                        match payload::generate(&kind, &lhost, port) {
-                            Ok(text) => {
-                                let _ = tx.send(Msg::Log(text));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(Msg::Log(format!("payload failed: {e:#}")));
-                            }
-                        }
-                    });
-                    return;
-                }
-                match payload::generate(&rest[0], &rest[1], port) {
-                    Ok(text) => {
-                        store::append_history("payload", &rest[1], &rest[0]);
-                        match rest.get(3) {
-                            Some(out) => match std::fs::write(out, &text) {
-                                Ok(_) => self.push_log(format!("wrote {out}")),
-                                Err(e) => self.push_log(format!("write failed: {e}")),
-                            },
-                            None => self.push_log(text),
-                        }
-                    }
-                    Err(e) => self.push_log(format!("payload failed: {e:#}")),
-                }
-            }
-            "msfvenom" => {
-                if rest.len() < 2 {
-                    self.push_log(
-                        "usage: msfvenom <lhost> <lport> [payload] [format] [out]".to_string(),
-                    );
-                    return;
-                }
-                let Ok(port) = rest[1].parse::<u16>() else {
-                    self.push_log("msfvenom: lport must be a number".to_string());
-                    return;
-                };
-                let name = rest.get(2).map(String::as_str).unwrap_or(payload::DEFAULT_MSF_PAYLOAD);
-                let format = rest.get(3).map(String::as_str).unwrap_or("exe");
-                let out = rest.get(4).map(String::as_str).unwrap_or("payload.exe");
-                match payload::msfvenom_command(name, &rest[0], port, format, out) {
-                    Ok(cmd) => self.push_log(cmd),
-                    Err(e) => self.push_log(format!("msfvenom: {e:#}")),
-                }
-            }
-            "listener" => {
-                if rest.len() < 2 {
-                    self.push_log("usage: listener <lhost> <lport> [payload]".to_string());
-                    return;
-                }
-                let Ok(port) = rest[1].parse::<u16>() else {
-                    self.push_log("listener: lport must be a number".to_string());
-                    return;
-                };
-                let name = rest.get(2).map(String::as_str).unwrap_or(payload::DEFAULT_MSF_PAYLOAD);
-                match payload::msf_handler(name, &rest[0], port) {
-                    Ok(script) => self.push_log(script),
-                    Err(e) => self.push_log(format!("listener: {e:#}")),
-                }
-            }
-            "exfil" => {
-                let Some(dir) = rest.first().cloned() else {
-                    self.push_log("usage: exfil <dir> [out]".to_string());
-                    return;
-                };
-                if !self.begin_busy() {
-                    return;
-                }
-                let out = rest.get(1).cloned();
-                let tx = self.tx.clone();
-                let _done = JobDone(tx.clone());
-                std::thread::spawn(move || {
-                    match exfil::package_dir(&dir, out.as_deref()) {
-                        Ok(path) => {
-                            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                            store::append_history("exfil", &dir, &path.display().to_string());
-                            let _ = tx.send(Msg::Log(format!(
-                                "archive: {} ({} bytes)",
-                                path.display(),
-                                size
-                            )));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(Msg::Log(format!("exfil failed: {e:#}")));
-                        }
-                    }
-                });
-            }
-            "decrypt" => {
-                let Some(path) = rest.first().cloned() else {
-                    self.push_log("usage: decrypt <archive> [out]".to_string());
-                    return;
-                };
-                match exfil::decrypt(&path, rest.get(1).map(String::as_str)) {
-                    Ok(out) => self.push_log(format!("wrote {}", out.display())),
-                    Err(e) => self.push_log(format!("decrypt failed: {e:#}")),
-                }
-            }
-            "c2" => self.c2_command(&rest),
-            other => self.push_log(format!("unknown command: {other} (try `help`)")),
+            _ => {}
         }
+
+        // Local lookups answer instantly; anything that touches the network
+        // runs on a worker so keystrokes stay responsive.
+        if matches!(command, "services" | "profiles" | "version") {
+            match cli::dispatch(&tokens) {
+                Ok(text) => self.push_log(text),
+                Err(e) => self.push_log(format!("{e:#}")),
+            }
+            return;
+        }
+        if !self.begin_busy() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let _done = JobDone(tx.clone());
+        std::thread::spawn(move || match cli::dispatch(&tokens) {
+            Ok(text) => {
+                let _ = tx.send(Msg::Log(text));
+            }
+            Err(e) => {
+                let _ = tx.send(Msg::Log(format!("{e:#}")));
+            }
+        });
     }
 
     fn begin_busy(&mut self) -> bool {
@@ -548,7 +314,7 @@ impl App {
                     return;
                 }
                 let target = &args[1];
-                let command = strip_quotes(&args[2..].join(" "));
+                let command = args[2..].join(" ");
                 let Some(server) = &self.c2 else {
                     self.push_log("c2 not running".to_string());
                     return;
@@ -623,39 +389,6 @@ impl App {
         }
     }
 }
-
-/// Drop one matching pair of surrounding quotes from a command line.
-fn strip_quotes(s: &str) -> String {
-    let t = s.trim();
-    for q in ['"', '\''] {
-        if t.len() >= 2 && t.starts_with(q) && t.ends_with(q) {
-            return t[1..t.len() - 1].to_string();
-        }
-    }
-    t.to_string()
-}
-
-const HELP: &str = "\
-COMMANDS
-  recon <target>                    whois, DNS, subdomain sweep
-  ports <target> [top-N]            native connect scan, default 1000
-  scan <target> [profile]           nmap scan, default `quick`
-  profiles                          list nmap profiles
-  web <url> [dirs=wordlist]         nikto-style checks or dir brute-force
-  payload <kind> <lhost> <lport> [out]
-  msfvenom <lhost> <lport> [payload] [format] [out]
-  listener <lhost> <lport> [payload]
-  exfil <dir> [out]                 gzip + AES-256-GCM bundle
-  decrypt <archive> [out]           restore a bundle
-  services <port|name>              nmap-services lookup
-  c2 start [host:port] | stop | status | agents | tasks
-  c2 run <agent|all> <command>
-  clear                             clear output
-  quit                              exit
-
-KEYS
-  Enter run   Tab complete   Up/Down history   PgUp/PgDn scroll
-  Ctrl-C quit   Ctrl-L clear   Esc clear line";
 
 fn ui(frame: &mut Frame, app: &mut App) {
     let area = frame.area();

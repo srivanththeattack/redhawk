@@ -9,17 +9,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.3.0] — 2026-12-13
 
 ### Added
-- **Native port scanner** (`redhawk portscan`, TUI `Ports` panel). Uses the frequency ranking from nmap's `nmap-services` so it probes the same `--top-ports` set, but runs in-process with a thread pool and `connect_timeout`. No nmap spawn, no XML round-trip. Banners are grabbed on open ports.
+- **Native port scanner** (`redhawk ports`, or a bare `redhawk <target>`). Uses the frequency ranking from nmap's `nmap-services` so it probes the same `--top-ports` set, but runs in-process with a thread pool and `connect_timeout`. No nmap spawn, no XML round-trip. Banners are grabbed on open ports.
 - `redhawk services <port|name>`: lookup against the embedded `nmap-services` table (27k port/protocol rows).
-- **Web checks** (`redhawk web`, TUI `Web` panel): nikto-derived exposed-path, header, cookie and version-banner checks, threaded; `--dirs wordlist` for directory brute-force.
+- **Web checks** (`redhawk web`): nikto-derived exposed-path, header, cookie and version-banner checks, threaded; `-r wordlist` for directory brute-force.
 - **Metasploit helpers**: `redhawk msfvenom` prints the `msfvenom` invocation; `redhawk listener` writes a `multi/handler` resource script; payload kinds `msf` and `msf-handler`.
-- TUI panels: `Ports` and `Web`.
+- Scan switches mapped to nmap (`-sV`, `-sU`, `-sC`, `-O`, `-A`, `-Pn`, `-sn`, `--script`) so `redhawk -sV -p 1-1024 <host>` needs no profile.
+- `-p-` scans all 65535 ports; `-T 0-5` sets threads and connect timeout.
 
 ### Changed
+- **nmap-style grammar.** `redhawk <command> [options] <target...]` with
+  single-dash switches (`-p`, `-T`, `-sV`, `-Pn`), glued values (`-p22,80`,
+  `-p-`, `-T4`) and `--long` aliases. A bare target defaults to the native
+  port scan; any nmap engine switch routes to the nmap-backed scan. The
+  console parses the same grammar instead of its own argument order.
 - **Console interface.** The tabbed TUI is replaced by an msfconsole-style
   single prompt: type `recon`, `ports`, `scan`, `web`, `payload`, `exfil`, `c2`
   directly. No input mode to enter or leave, Tab completes commands, Up/Down
   recall history. Same operations remain available as subcommands.
+- `clap` removed; the parser is ~200 lines of `cli.rs` shared by both entry
+  points, so console and shell can no longer drift apart.
 - Top-1000 loopback sweep: ~1.9s in-process (was an nmap process plus parsing).
 
 ### Fixed

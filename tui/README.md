@@ -38,21 +38,33 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 
 ## Commands
 
+One nmap-style grammar for the binary and the console:
+`redhawk <command> [options] <target...>`. Values glue or separate
+(`-p22,80` = `-p 22,80`), `-p-` means all 65535 ports, and every option has a
+`--long` alias.
+
 ```text
-redhawk                              interactive TUI
-redhawk portscan <target> [--top 1000] [--ports 22,80,443] [--json]
+redhawk                                  interactive console
+redhawk <target>                         native TCP scan, top 1000 ports
+redhawk -sV -p 1-1024 <target>           nmap-backed scan
+redhawk ports <target> [-p 22,80] [--top N] [-T 0-5]
+redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
+redhawk recon <target>
+redhawk web <url> [-r wordlist]
+redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
+redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] [-o FILE]
+redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
+redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>
-redhawk web <url> [--dirs WORDLIST] [--json]
-redhawk scan <target> [--profile X]  one nmap scan, text or --json
-redhawk recon <target> [--json]      WHOIS + DNS + subdomain sweep
-redhawk profiles                     list nmap profiles
-redhawk payload <kind> --lhost IP --lport PORT [--out FILE] [--obfuscate base64|reverse]
-redhawk msfvenom --lhost IP --lport PORT [--payload P] [--format F] [--out FILE]
-redhawk listener --lhost IP --lport PORT [--payload P] [--out FILE]
-redhawk exfil <dir> [--out FILE]     bundle, gzip, AES-256-GCM
-redhawk exfil <archive> --decrypt [--out FILE]
-redhawk c2 [--host H] [--port P] [--token T]
+redhawk profiles
+redhawk c2 [host:port] [-l host] [-P port] [-k token]
 ```
+
+Target options: `-p`, `--top`, `-T` (thread/timeout template), `-t` threads,
+`-w` timeout-ms, `-r` wordlist. Output: `-j/--json`, `-o <file>`.
+Scan switches go straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f -n`,
+`--script`, `--profile`, `--args`. `-p` is the payload name for `payload`,
+`msfvenom` and `listener`, as in msfvenom itself.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 `shellcode` (msfvenom), `msf`, `msf-handler`.
@@ -60,22 +72,22 @@ Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 ## Interactive console
 
 `redhawk` is a single-pane console in the msfconsole style: output above, one
-prompt below. Commands are typed, not selected from panels, so there is no
-input mode to switch in or out of.
+prompt below. It parses the same grammar as the binary.
 
 ```text
-recon <target>                      whois, DNS, subdomain sweep
-ports <target> [top-N]              native connect scan, default 1000
-scan <target> [profile]             nmap scan, default `quick`
-profiles                            list nmap profiles
-web <url> [dirs=wordlist]           nikto-style checks or dir brute-force
-payload <kind> <lhost> <lport> [out]
-msfvenom <lhost> <lport> [payload] [format] [out]
-listener <lhost> <lport> [payload]
-exfil <dir> [out]                   gzip + AES-256-GCM bundle
-decrypt <archive> [out]
-services <port|name>
-c2 start [host:port] | stop | status | agents | tasks
+10.0.0.5                            bare target -> native top-1000 scan
+-sV -p 1-1024 10.0.0.5              nmap engine switch -> nmap scan
+ports 10.0.0.5 -p- -T5              all ports, fastest timing
+scan -sV -sC --top 500 10.0.0.5
+recon example.com
+web https://lab.local -r words.txt
+payload bash -l 10.0.0.5 -P 4444
+exfil C:\loot -o loot.enc
+services 445
+c2 start 127.0.0.1:8080 | stop | status | agents | tasks
+c2 run <agent|all> <command>
+help | clear | quit
+```
 c2 run <agent|all> <command>
 clear                               clear output
 quit                                exit
@@ -93,14 +105,14 @@ background thread; the status bar reads `busy` until they finish.
 - **Ports** — native threaded connect scan over the `nmap-services` top-ports
   table (same ranking nmap uses). In-process, no child process; banner grab on
   open ports.
-- **Scan** — nmap profiles mirroring nmap's own flag sets and NSE categories
-  (`default`, `vuln`, `discovery`). XML is parsed with `roxmltree`; multi-host
-  reports (CIDR discovery) are all parsed. Scans have a wall-clock timeout
-  (`REDHAWK_SCAN_TIMEOUT`, default 1800s). On Windows, if nmap is only present
-  in WSL, the scanner falls back to `wsl -e timeout N nmap`.
+- **Scan** — one nmap invocation built from the switches you pass (`-sV`,
+  `-sU`, `-p`, `-T`), or from a named profile. XML is parsed with `roxmltree`;
+  multi-host reports (CIDR discovery) are all parsed. Scans have a wall-clock
+  timeout (`REDHAWK_SCAN_TIMEOUT`, default 1800s). On Windows, if nmap is only
+  present in WSL, the scanner falls back to `wsl -e timeout N nmap`.
 - **Web** — nikto-derived checks: exposed VCS/env/backup paths, missing
-  security headers, cookie flags, version banners. `dirs=wordlist` switches to
-  a threaded directory brute-force. Uses the platform `curl`.
+  security headers, cookie flags, version banners. `-r wordlist` switches to a
+  threaded directory brute-force. Uses the platform `curl`.
 - **Payload** — reverse shells, msfvenom command output, and a Metasploit
   `multi/handler` resource script.
 - **Exfil** — walks a directory, SHA-256 hashes each file, bundles to JSON,

@@ -117,23 +117,49 @@ pub struct Port {
     pub version: Option<String>,
 }
 
-pub fn run(target: &str, p: &Profile) -> Result<String> {
-    let target = target.trim();
-    if target.is_empty() {
-        bail!("target is empty");
+/// Output flags are managed by the caller (`-oX -`), and `-iL` would bypass
+/// target validation, so both are refused in passthrough args.
+fn validate_extra(args: &[String]) -> Result<()> {
+    for a in args {
+        if a.starts_with("-o") && a != "-oX" {
+            bail!("--args may not set an output format ({a}); use --output");
+        }
+        if a == "-oX" || a == "-iL" || a.starts_with("-iL") {
+            bail!("--args may not override {a}");
+        }
     }
-    // nmap parses a leading dash as an option (`-iL`, `-oN`). Refuse it rather
-    // than letting TUI input turn into extra flags.
-    if target.starts_with('-') {
-        bail!("invalid target: {target:?}");
+    Ok(())
+}
+
+pub fn run_many(
+    targets: &[String],
+    p: &Profile,
+    extra: &[String],
+    timeout: Option<Duration>,
+) -> Result<String> {
+    if targets.is_empty() {
+        bail!("no targets");
     }
+    for target in targets {
+        let target = target.trim();
+        if target.is_empty() {
+            bail!("target is empty");
+        }
+        // nmap parses a leading dash as an option (`-iL`, `-oN`). Refuse it
+        // rather than letting input turn into extra flags.
+        if target.starts_with('-') {
+            bail!("invalid target: {target:?}");
+        }
+    }
+    validate_extra(extra)?;
 
     let args = effective_args(p);
     let mut scan_args: Vec<String> = args.split_whitespace().map(str::to_string).collect();
+    scan_args.extend(extra.iter().cloned());
     scan_args.push("-oX".to_string());
     scan_args.push("-".to_string());
-    scan_args.push(target.to_string());
-    let timeout = scan_timeout();
+    scan_args.extend(targets.iter().map(|t| t.trim().to_string()));
+    let timeout = timeout.unwrap_or_else(scan_timeout);
 
     let output = match execute("nmap", &scan_args, timeout) {
         Ok(o) => o,

@@ -49,21 +49,35 @@ redhawk profiles
 
 ## Commands
 
+One grammar, nmap's spelling: `redhawk <command> [options] <target...>`.
+Single-dash switches, values glued or separate (`-p22,80`, `-p 22,80`, `-T4`),
+`--long` aliases for every option.
+
 ```text
-redhawk                              interactive TUI
-redhawk portscan <target> [--top 1000] [--ports 22,80,443] [--json]
-redhawk services <port|name>         nmap-services lookup
-redhawk web <url> [--dirs WORDLIST] [--json]
-redhawk scan <target> [--profile X]  one nmap scan, text or --json
-redhawk recon <target> [--json]      WHOIS + DNS + subdomain sweep
-redhawk profiles                     list nmap profiles
-redhawk payload <kind> --lhost IP --lport PORT [--out FILE] [--obfuscate base64|reverse]
-redhawk msfvenom --lhost IP --lport PORT [--payload P] [--format F] [--out FILE]
-redhawk listener --lhost IP --lport PORT [--payload P] [--out FILE]
-redhawk exfil <dir> [--out FILE]     bundle, gzip, AES-256-GCM
-redhawk exfil <archive> --decrypt [--out FILE]
-redhawk c2 [--host H] [--port P] [--token T]
+redhawk                                  interactive console
+redhawk <target>                         native TCP scan, top 1000 ports
+redhawk -sV -p 1-1024 <target>           nmap-backed scan (engine switch)
+redhawk ports <target> [-p 22,80] [--top N] [-T 0-5]
+redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
+redhawk recon <target>                   WHOIS + DNS + subdomain sweep
+redhawk web <url> [-r wordlist]          nikto-style checks / dir brute-force
+redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
+redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] [-o FILE]
+redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
+redhawk exfil <dir|archive> [-d] [-o FILE]
+redhawk services <port|name>             nmap-services lookup
+redhawk profiles                         list nmap profiles
+redhawk c2 [host:port] [-l host] [-P port] [-k token]
 ```
+
+Target options: `-p <spec>` (`22,80` · `1-1024` · `-` for all 65535),
+`--top <n>`, `-T <0-5>` (thread/timeout template), `-t <threads>`,
+`-w <timeout-ms>`, `-r <wordlist>`. Output: `-j/--json`, `-o <file>`.
+
+Scan switches mapped straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f
+-n`, plus `--script <category>`, `--profile <id>`, `--args "<raw flags>"`.
+`-p` means the **payload name** for `payload`, `msfvenom` and `listener`,
+matching msfvenom's own flag.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 `shellcode` (msfvenom), `msf` (msfvenom command), `msf-handler` (resource
@@ -72,33 +86,28 @@ script).
 ## Interactive console
 
 `redhawk` opens a single-pane console modelled on msfconsole: one scrolling
-output area and one prompt. Every action is a typed command, so there is no
-mode switch and no panel state.
+output area and one prompt. The console parses the **same grammar as the
+binary**, so anything you can pipe a shell command into works as a typed line.
 
 ```text
-recon <target>                      whois, DNS, subdomain sweep
-ports <target> [top-N]              native connect scan, default 1000
-scan <target> [profile]             nmap scan, default `quick`
-profiles                            list nmap profiles
-web <url> [dirs=wordlist]           nikto-style checks or dir brute-force
-payload <kind> <lhost> <lport> [out]
-msfvenom <lhost> <lport> [payload] [format] [out]
-listener <lhost> <lport> [payload]
-exfil <dir> [out]                   gzip + AES-256-GCM bundle
-decrypt <archive> [out]
-services <port|name>                nmap-services lookup
-c2 start [host:port] | stop | status | agents | tasks
+10.0.0.5                            bare target -> native top-1000 scan
+-sV -p 1-1024 10.0.0.5              nmap engine switch -> nmap scan
+ports 10.0.0.5 -p- -T5              all ports, fastest timing
+scan -sV -sC --top 500 10.0.0.5
+recon example.com
+web https://lab.local -r words.txt
+payload bash -l 10.0.0.5 -P 4444
+exfil C:\loot -o loot.enc
+services 445
+c2 start 127.0.0.1:8080 | stop | status | agents | tasks
 c2 run <agent|all> <command>
-clear                               clear output
-quit                                exit
+help                                command reference
+clear | quit
 ```
 
 Keys: `Enter` run, `Tab` complete, `Up`/`Down` history, `PgUp`/`PgDn` scroll,
-`Esc` clear the line, `Ctrl-C` quit, `Ctrl-L` clear. Long jobs run in the
-background; the status bar shows `busy` until they finish.
-
-Everything the console does is also a subcommand (`redhawk scan ...`), so the
-same operations work from scripts.
+`Esc` clear the line, `Ctrl-C` quit, `Ctrl-L` clear. Network work runs on a
+worker thread; the status bar shows `busy` until it finishes.
 
 ### Ports and web checks
 
