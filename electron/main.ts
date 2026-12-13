@@ -15,7 +15,6 @@ import { OperationsManager } from './services/operations-manager';
 import { MsfRpcClient } from './services/msf-rpc-client';
 import { EvilginxManager } from './services/evilginx-manager';
 import { C2Server } from './services/c2-server';
-import { CollabHub } from './services/collab-hub';
 import { ProfileManager } from './services/profile-manager';
 import { ExfilManager } from './services/exfil-manager';
 import { PayloadFactory } from './services/payload-factory';
@@ -42,7 +41,6 @@ let _msfClient: MsfRpcClient | null = null;
 let _evilginxManager: EvilginxManager | null = null;
 let _profileManager: ProfileManager | null = null;
 let _c2Server: C2Server | null = null;
-let _collabHub: CollabHub | null = null;
 let _exfilManager: ExfilManager | null = null;
 let _payloadFactory: PayloadFactory | null = null;
 let _evasionManager: EvasionManager | null = null;
@@ -74,14 +72,8 @@ function getC2Server(): C2Server {
   if (!_c2Server) {
     _c2Server = new C2Server();
     _c2Server.setProfileManager(getProfileManager());
-    _c2Server.attachCollab(getCollabHub());
   }
   return _c2Server;
-}
-
-function getCollabHub(): CollabHub {
-  if (!_collabHub) _collabHub = new CollabHub(userDataPath);
-  return _collabHub;
 }
 
 function getExfilManager(): ExfilManager {
@@ -670,83 +662,6 @@ function registerIpcHandlers() {
     }
   });
 
-  // ── Team / Collaboration ──
-  ipcMain.handle('team-heartbeat', async (_event, memberId: string, name: string, target?: string, tab?: string) => {
-    return getCollabHub().heartbeat(memberId, name, target, tab);
-  });
-
-  ipcMain.handle('team-get-members', async () => {
-    return getCollabHub().getMembers();
-  });
-
-  ipcMain.handle('team-add-activity', async (_event, entry: any) => {
-    return getCollabHub().addActivity(entry);
-  });
-
-  ipcMain.handle('team-get-activity', async (_event, limit?: number) => {
-    return getCollabHub().getActivities(limit);
-  });
-
-  ipcMain.handle('team-add-finding', async (_event, finding: any) => {
-    return getCollabHub().addFinding(finding);
-  });
-
-  ipcMain.handle('team-update-finding', async (_event, id: string, updates: any) => {
-    return getCollabHub().updateFinding(id, updates);
-  });
-
-  ipcMain.handle('team-get-findings', async (_event, target?: string) => {
-    return getCollabHub().getFindings(target);
-  });
-
-  ipcMain.handle('team-delete-finding', async (_event, id: string) => {
-    return getCollabHub().deleteFinding(id);
-  });
-
-  ipcMain.handle('team-add-note', async (_event, note: any) => {
-    return getCollabHub().addNote(note);
-  });
-
-  ipcMain.handle('team-get-notes', async (_event, target?: string) => {
-    return getCollabHub().getNotes(target);
-  });
-
-  ipcMain.handle('team-delete-note', async (_event, id: string) => {
-    return getCollabHub().deleteNote(id);
-  });
-
-  ipcMain.handle('team-add-todo', async (_event, todo: any) => {
-    return getCollabHub().addTodo(todo);
-  });
-
-  ipcMain.handle('team-update-todo', async (_event, id: string, updates: any) => {
-    return getCollabHub().updateTodo(id, updates);
-  });
-
-  ipcMain.handle('team-get-todos', async () => {
-    return getCollabHub().getTodos();
-  });
-
-  ipcMain.handle('team-delete-todo', async (_event, id: string) => {
-    return getCollabHub().deleteTodo(id);
-  });
-
-  ipcMain.handle('team-get-targets', async () => {
-    return getCollabHub().getTargets();
-  });
-
-  ipcMain.handle('team-checkin-target', async (_event, target: string, memberId: string, memberName: string) => {
-    return getCollabHub().checkInTarget(target, memberId, memberName);
-  });
-
-  ipcMain.handle('team-checkout-target', async (_event, target: string, memberId: string, memberName: string) => {
-    return getCollabHub().checkOutTarget(target, memberId, memberName);
-  });
-
-  ipcMain.handle('team-update-target', async (_event, target: string, updates: any) => {
-    return getCollabHub().updateTarget(target, updates);
-  });
-
   // ── C2 Profiles ──
   ipcMain.handle('profile-list', async () => {
     return getProfileManager().list();
@@ -772,24 +687,9 @@ function registerIpcHandlers() {
       return { running: true };
     }
     _c2Server = new C2Server(config);
-    _c2Server.attachCollab(getCollabHub());
     _c2Server.setProfileManager(getProfileManager());
     const ok = await _c2Server.start();
-
-    _c2Server.on('started', (info) => {
-      mainWindow?.webContents.send('c2-event', { type: 'started', data: info });
-    });
-    _c2Server.on('newAgent', (agent) => {
-      mainWindow?.webContents.send('c2-event', { type: 'newAgent', data: agent });
-    });
-    _c2Server.on('taskResult', (task) => {
-      mainWindow?.webContents.send('c2-event', { type: 'taskResult', data: task });
-    });
-    _c2Server.on('error', (msg) => {
-      mainWindow?.webContents.send('c2-event', { type: 'error', data: msg });
-    });
-
-    return { running: ok, config: _c2Server.getConfig() };
+    return { running: ok, config: _c2Server.getPublicConfig() };
   });
 
   ipcMain.handle('c2-stop', async () => {
@@ -805,7 +705,7 @@ function registerIpcHandlers() {
       running: true,
       agents: _c2Server.getAgents().length,
       tasks: _c2Server.getTasks().length,
-      config: _c2Server.getConfig(),
+      config: _c2Server.getPublicConfig(),
     };
   });
 
@@ -1027,7 +927,7 @@ function registerIpcHandlers() {
   </div>
 
   <div class="footer">
-    Generated by RedHawk v0.1.1 — Red Teaming Suite
+    Generated by RedHawk v${app.getVersion()} — Red Teaming Suite
   </div>
 </body>
 </html>`;

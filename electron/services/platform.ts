@@ -229,7 +229,7 @@ export function getNmapSearchPaths(): string[] {
 
 // ── Metasploit Paths ──
 
-export function getMetasploitSearchPaths(): { path: string; label: string }[] {
+export function getMetasploitSearchPaths(): { p: string; label: string }[] {
   if (isWindows()) {
     return [
       { p: 'C:\\metasploit\\MSP\\msfrpcd.exe', label: 'C:\\metasploit' },
@@ -254,7 +254,6 @@ export function getEvilginxSearchPaths(): string[] {
       `${process.env.USERPROFILE}\\.evilginx\\`,
       `${process.env.ProgramFiles}\\evilginx2\\evilginx2.exe`,
       `${process.env.LOCALAPPDATA}\\Programs\\evilginx2\\evilginx2.exe`,
-      'C:\\cybersec stuff\\evilginx2\\evilginx2.exe',
       'C:\\tools\\evilginx2\\evilginx2.exe',
     ];
   }

@@ -1,206 +1,175 @@
-<div align="center">
-  <br/>
-  <img src="resources/icon.png" alt="RedHawk" width="80" height="80"/>
-  <h1 align="center">RedHawk 🦅</h1>
-  <p align="center"><b>Offensive red teaming suite for Windows, macOS & Linux</b></p>
-  <p align="center">
-    Recon · Exploit · Phish · Payload · Evade · Privesc · C2 · Exfil · Ops · Team
-    <br/>
-    No terminal crawling. No piecing together a dozen tools.
-  </p>
+# RedHawk
 
-  <p align="center">
-    <a href="https://github.com/srivanththeattack/redhawk/releases">
-      <img src="https://img.shields.io/github/v/release/srivanththeattack/redhawk?color=red&label=version" alt="Version"/>
-    </a>
-    <a href="https://github.com/srivanththeattack/redhawk/blob/main/LICENSE">
-      <img src="https://img.shields.io/badge/license-GPLv3-red" alt="License"/>
-    </a>
-    <a href="https://github.com/srivanththeattack/redhawk/stargazers">
-      <img src="https://img.shields.io/github/stars/srivanththeattack/redhawk?style=social" alt="Stars"/>
-    </a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platform"/>
-  </p>
+Offensive red teaming suite for the terminal. One Rust binary: recon, nmap
+scanning, payload generation, encrypted exfiltration packaging, and a
+token-gated C2 listener.
 
-  <br/>
-</div>
-
----
+No Electron renderer, no Python runtime, no split panes, no themes, no
+kill-chain bar, no team hub.
 
 ## Install
 
-Choose your platform:
+Requires Rust and nmap. Recon also uses `nslookup`, `dig`, or `host` when
+present. On Windows a linker is required: MSVC Build Tools or the GNU
+toolchain. The install scripts build in release mode, place the binary on your
+PATH, and expose the `redhawk` command.
 
 ### Windows
 
-**Quickest** — grab the latest installer from the [Releases page](https://github.com/srivanththeattack/redhawk/releases):
-
-```
-RedHawk Setup 0.1.7.exe → run it → done
-```
-
-**From source:**
-
 ```powershell
 git clone https://github.com/srivanththeattack/redhawk.git
-cd redhawk
-npm install
-npm run package
+cd redhawk\tui
+.\install.ps1
 ```
 
-That produces `release\RedHawk Setup <version>.exe`. Run the installer.
+If the MSVC linker is unavailable, the script installs the GNU toolchain
+(`stable-x86_64-pc-windows-gnu`) if needed and builds with it. That toolchain
+links through MinGW-w64, so `gcc` must be on PATH (e.g. `scoop install mingw`).
 
-### macOS (Intel & Apple Silicon)
+### macOS / Linux
 
-```bash
+```sh
 git clone https://github.com/srivanththeattack/redhawk.git
-cd redhawk
-bash scripts/install-deps-mac.sh
+cd redhawk/tui
+./install.sh
 ```
 
-Or manually:
+Or, if `~/.cargo/bin` is already on PATH:
 
-```bash
-brew install nmap python3 node
-pip3 install requests beautifulsoup4 dnspython python-whois colorama tqdm aiohttp
-npm install
-npm run package
+```sh
+cargo install --path tui --force
 ```
 
-Produces `release/RedHawk-<version>.dmg` and `release/RedHawk-<version>.zip`.
+Open a new terminal after installing. Verify:
 
-### Linux (AppImage / deb / rpm)
-
-```bash
-git clone https://github.com/srivanththeattack/redhawk.git
-cd redhawk
-bash scripts/install-deps-linux.sh
+```sh
+redhawk --version
+redhawk profiles
 ```
 
-Or manually:
+## Commands
 
-```bash
-# Debian/Ubuntu
-sudo apt install nmap python3 python3-pip whois curl wget git jq scrot
-pip3 install requests beautifulsoup4 dnspython python-whois colorama tqdm aiohttp
-npm install
-npm run package
+```text
+redhawk                              interactive TUI
+redhawk portscan <target> [--top 1000] [--ports 22,80,443] [--json]
+redhawk services <port|name>         nmap-services lookup
+redhawk web <url> [--dirs WORDLIST] [--json]
+redhawk scan <target> [--profile X]  one nmap scan, text or --json
+redhawk recon <target> [--json]      WHOIS + DNS + subdomain sweep
+redhawk profiles                     list nmap profiles
+redhawk payload <kind> --lhost IP --lport PORT [--out FILE] [--obfuscate base64|reverse]
+redhawk msfvenom --lhost IP --lport PORT [--payload P] [--format F] [--out FILE]
+redhawk listener --lhost IP --lport PORT [--payload P] [--out FILE]
+redhawk exfil <dir> [--out FILE]     bundle, gzip, AES-256-GCM
+redhawk exfil <archive> --decrypt [--out FILE]
+redhawk c2 [--host H] [--port P] [--token T]
 ```
 
-Produces `release/RedHawk-<version>.AppImage`, `.deb`, and `.rpm`.
+Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
+`shellcode` (msfvenom), `msf` (msfvenom command), `msf-handler` (resource
+script).
 
-### One-liner (all platforms)
+## TUI
 
-```bash
-bash <(curl -sL https://raw.githubusercontent.com/srivanththeattack/redhawk/master/scripts/install-deps-linux.sh)   # Linux
-bash <(curl -sL https://raw.githubusercontent.com/srivanththeattack/redhawk/master/scripts/install-deps-mac.sh)    # macOS
+```text
+Tab / Shift+Tab   switch panel
+i or /            input mode
+Esc               leave input mode
+Enter             run
+p                 cycle nmap profile (Scan panel)
+s / x             start / stop C2 listener (C2 panel)
+Up/Down/PgUp/PgDn scroll
+c                 clear output
+q                 quit
 ```
 
-### Dependencies
+Panels:
 
-RedHawk handles most of these automatically, but here's what's needed under the hood:
+| Panel | Input | Behaviour |
+|---|---|---|
+| Recon | domain or IP | WHOIS over TCP/43 with referrals, system resolver A/AAAA, NS/MX/TXT, 12-thread subdomain sweep |
+| Ports | `target [top-N]` | native threaded TCP connect scan over the nmap-services top-ports table |
+| Scan | domain or IP | nmap XML parsed natively; profiles mirror nmap's own flag sets and NSE categories |
+| Web | `url [dirs=wordlist]` | nikto-derived checks (exposed files, missing headers, version banners), threaded brute-force with a wordlist |
+| Payload | `kind lhost lport [outfile]` | reverse shells, msfvenom command, multi/handler script |
+| Exfil | directory | SHA-256 per file, JSON bundle, gzip, AES-256-GCM (`RHX1` container) |
+| C2 | port, then command | token-gated HTTP listener; checkin/result/upload, status, agents, task queue, and results shown in the panel |
 
-| Dependency | Windows | macOS | Linux |
-|---|---|---|---|
-| **Nmap** | Auto-installed via NSIS or "Install Deps" | `brew install nmap` | `apt install nmap` |
-| **Python 3** | Embedded — downloaded on first launch | `brew install python3` | `apt install python3 python3-pip` |
-| **Node.js** | Auto-installed via NSIS or "Install Deps" | `brew install node` | `apt install nodejs` |
-| **Metasploit** (Exploit tab) | WSL: `msfrpc -P redhawk -S -f -j` | `brew install metasploit` | `apt install metasploit-framework` |
-| **Evilginx2** (Phish tab) | WSL or NSIS installer | `go install github.com/kgretzky/evilginx2@latest` | Same |
-| **WSL** | Auto-installed by NSIS | N/A | N/A |
+### Ports and web checks
 
----
+The port scanner uses `nmap-services`' frequency ranking, which is exactly what
+nmap uses to pick `--top-ports`, so it probes the same ports nmap would. It
+runs in-process with a thread pool and `connect_timeout`; use it when you want
+the open-port list and nothing else. Use `scan` when you need version
+detection, NSE, OS fingerprinting or UDP.
 
-## Quick Start
+`web` maps to the useful half of nikto: exposed VCS/env/backup paths, missing
+security headers, cookie flags and version banners. `--dirs` switches to a
+threaded directory brute-force.
 
-1. **Launch RedHawk** — the Recon tab opens with a pre-filled target (`example.com`)
-2. **Hit "Launch Scan"** — runs WHOIS, DNS, subdomains, email OSINT, and a Nmap port scan automatically
-3. **Browse results** — each scan section is collapsible, results are saved to history
-4. **Switch tabs** — Exploit (Metasploit), Phish (evilginx2 campaigns), Payload (shells + obfuscation), Evade (AMSI bypass + injection), Privesc (escalation), C2 (command server + malleable profiles), Exfil (data collection), Ops (operation tracking), or Team (shared collaboration hub)
+### Nmap profiles
 
-> Press **Ctrl+Enter** from the target input to launch a scan without touching the mouse.
+`quick`, `service`, `default`, `full`, `udp`, `vuln`, `discovery`, `stealth`,
+`os`. `default`, `vuln`, and `discovery` map to nmap's own NSE categories, so
+the bundled scripts are used directly.
 
----
+On Windows, SYN and fragment flags are always downgraded to a connect scan.
+The `udp` and `os` profiles still need Npcap and an elevated shell. If nmap is
+not installed natively, the scan falls back to `wsl -e nmap`.
 
-## What's inside
+## Security notes
 
-## Modules
+- C2 started from the TUI always requires `X-RedHawk-Token`. The token is
+  generated per listener and shown in the panel. The `redhawk c2` subcommand
+  binds `127.0.0.1` by default; it refuses a non-loopback address unless
+  `--token` is supplied.
+- C2 upload filenames are reduced to a basename and stripped of path/stream
+  separators before writing.
+- C2 results are accepted only when the task id exists, belongs to the agent
+  that reports it, and is still in the `sent` state. Agents authenticate with
+  the shared listener token, so this binds a result to the task it names but
+  does not distinguish one token-holding agent from another.
+- Exfil key: `REDHAWK_EXFIL_KEY` (64 hex chars) or `exfil.key` in the data
+  directory. The key is never printed.
+- Data directory: `%APPDATA%\RedHawk` (Windows), `~/.local/share/RedHawk`
+  (Linux), `~/Library/Application Support/RedHawk` (macOS).
 
-| Module | Highlights |
-|---------|------------|
-| 🛰 **Recon** | WHOIS, DNS, Subdomains, Email OSINT, HTTP Headers, GeoIP, Reverse DNS, Nmap integration, Port & Service Discovery |
-| 💥 **Exploit** | Metasploit RPC integration, exploit search, payload generation, session management |
-| 🎣 **Phish** | Evilginx2 integration, campaign management, phishlet support, credential capture |
-| 💀 **Payload** | Reverse shell generation, shellcode generation, payload import, multiple obfuscation methods |
-| 🥷 **Evade** | AMSI bypass techniques, ETW patching, Defender checks, process injection utilities |
-| 🔓 **Privesc** | System enumeration, privilege checks, registry analysis, PowerUp integration, exploit suggestions |
-| 📡 **C2** | HTTP/HTTPS command server, beacon configuration, malleable profiles, task console, multiple agent types |
-| 📦 **Exfil** | File collection, browser data collection, screenshot capture, encrypted packaging |
-| 📋 **Ops** | Findings management, notes, screenshots, timelines, operation tracking |
-| 👥 **Team** | Shared notes, collaboration, live activity feed, target coordination |
+## Attribution
 
-### Extra features
+`tui/src/data/nmap-services.tsv` is derived from nmap's `nmap-services`
+(GPL-2.0-or-later). Web checks are modelled on nikto's database and payload
+naming on Metasploit's payload scheme; no code is copied from either.
 
-- **Team collaboration** — built-in shared hub with live activity feed, findings, notes, and target coordination. No separate server setup — it's part of the C2
-- **Malleable C2 profiles** — customize beacon URIs, response headers, user-agent, and sleep patterns. 4 built-in profiles (default, cs-like, minimal, onedrive) plus JSON editor for custom profiles
-- **Split panes** — work on Recon and C2 side-by-side. Drag dividers to resize. Toggle on/off in Settings
-- **Hamburger menu** — single ☰ button replaces separate Updates, Help, Settings, and History buttons
-- **Settings panel** — full-screen Apple-style settings with 4 sections (General, Tab Order, Appearance, Operations)
-- **Tab reordering** — drag-and-drop tabs to reorder the navigation bar. Ctrl+Tab / Ctrl+Shift+Tab to cycle
-- **Toggleable preferences** — Compact Mode, Status Bar, Auto-Save, Split Panes — all in Settings > General
-- **30 themes** — Dark, Light, Dracula, Nord, Monokai, Catppuccin, Tokyo Night, SynthWave, Cyberpunk, and more
-- **Cyber Kill Chain** — visual progress bar tracks which phase you're actively working on
-- **Operations** — group targets, scans, and activity into named operations. Export full op reports
-- **History sidebar** — per-tab scan history and activity log with clear button
-- **Help & Updates** — built-in searchable help and GitHub release checker in the hamburger menu
-- **Scan modes** — Quick, Full, Stealth (`-sS -T2 -f`), and Hyper (`-T5 -A`) scans
-- **10 agent types** — Python, PowerShell (with AMSI-bypassed variant), Batch, Bash, SH, C#, VBA, Nim, Rust
+## Legacy Electron backend
 
----
+`electron/`, `src/`, and `python/` are retained as the porting source. The
+Electron GUI is retired and `src/App.tsx` points at the terminal app. The TUI
+implements the core terminal subset; the remaining Electron panels (MSF,
+phishing, evasion, privesc, ops dashboard, terminal, report export) are not
+ported and stay in `legacy/renderer/` as reference. `package.json` still builds
+an Electron shell, but it is a stub and not the product.
 
-## Legal
-
-> ⚠️ RedHawk is a red teaming tool designed for **authorized security testing only**.
->
-> You must have explicit written permission before using this tool against any system or network.
-> Unauthorized access is illegal in most jurisdictions and punishable by law.
->
-> The developer assumes no liability and is not responsible for any misuse or damage.
-
----
+Backend fixes applied there: platform type mismatch, C2 upload traversal and
+destination, C2 token redaction and locked config, result ownership, request
+body cap, management-API CORS, task-ID fallback, version strings.
+Team/collab wiring and the GUI panels were removed.
 
 ## Development
 
-```bash
-npm run dev          # Vite hot-reload for the renderer
-npm run build        # Compile renderer + electron
-npm run package      # Build platform installer (exe/dmg/AppImage)
-npm run typecheck    # TypeScript type checking
+```sh
+cd tui
+cargo build            # debug
+cargo build --release  # release
+cargo clippy
 ```
 
-`npm run package` produces:
+## Legal
 
-| Platform | Output |
-|----------|--------|
-| Windows | `release\RedHawk Setup <version>.exe` + portable `.exe` |
-| macOS   | `release/RedHawk-<version>.dmg` + `.zip` |
-| Linux   | `release/RedHawk-<version>.AppImage` + `.deb` + `.rpm` |
-
-### Tech stack
-
-React 18 · TypeScript · Tailwind CSS · Zustand · Electron 31 · Vite · Python 3 · Nmap
-
-> [!NOTE]
-> ## Development Status
->
-> **RedHawk is currently in active beta.**
->
-> This project was developed iteratively with significant AI assistance throughout the design, implementation, testing, and documentation process. AI was used as a development aid to accelerate prototyping and refinement, while all architecture, feature selection, integration decisions, and final code review were directed by the project's author.
->
-> As RedHawk is still in beta, you may encounter bugs, incomplete features, performance issues, or breaking changes between releases. Feedback, bug reports, and feature suggestions are greatly appreciated and help improve the project.
-
----
+RedHawk is a red teaming tool for authorized security testing only. You must
+have explicit written permission before using it against any system or
+network. Unauthorized access is illegal in most jurisdictions. The author
+assumes no liability for misuse or damage.
 
 ## License
 
-[GPLv3](LICENSE) — free to use, modify, and distribute. If you improve it, share it back.
+[GPLv3](LICENSE). If you improve it, share it back.

@@ -59,30 +59,6 @@ const api = {
   phishDeleteCampaign: (campaignId: string) => ipcRenderer.invoke('phish-delete-campaign', campaignId),
   phishImportPhishlet: () => ipcRenderer.invoke('phish-import-phishlet'),
 
-  // Team / Collaboration
-  teamHeartbeat: (memberId: string, name: string, target?: string, tab?: string) =>
-    ipcRenderer.invoke('team-heartbeat', memberId, name, target, tab),
-  teamGetMembers: () => ipcRenderer.invoke('team-get-members'),
-  teamAddActivity: (entry: any) => ipcRenderer.invoke('team-add-activity', entry),
-  teamGetActivity: (limit?: number) => ipcRenderer.invoke('team-get-activity', limit),
-  teamAddFinding: (finding: any) => ipcRenderer.invoke('team-add-finding', finding),
-  teamUpdateFinding: (id: string, updates: any) => ipcRenderer.invoke('team-update-finding', id, updates),
-  teamGetFindings: (target?: string) => ipcRenderer.invoke('team-get-findings', target),
-  teamDeleteFinding: (id: string) => ipcRenderer.invoke('team-delete-finding', id),
-  teamAddNote: (note: any) => ipcRenderer.invoke('team-add-note', note),
-  teamGetNotes: (target?: string) => ipcRenderer.invoke('team-get-notes', target),
-  teamDeleteNote: (id: string) => ipcRenderer.invoke('team-delete-note', id),
-  teamAddTodo: (todo: any) => ipcRenderer.invoke('team-add-todo', todo),
-  teamUpdateTodo: (id: string, updates: any) => ipcRenderer.invoke('team-update-todo', id, updates),
-  teamGetTodos: () => ipcRenderer.invoke('team-get-todos'),
-  teamDeleteTodo: (id: string) => ipcRenderer.invoke('team-delete-todo', id),
-  teamGetTargets: () => ipcRenderer.invoke('team-get-targets'),
-  teamCheckinTarget: (target: string, memberId: string, memberName: string) =>
-    ipcRenderer.invoke('team-checkin-target', target, memberId, memberName),
-  teamCheckoutTarget: (target: string, memberId: string, memberName: string) =>
-    ipcRenderer.invoke('team-checkout-target', target, memberId, memberName),
-  teamUpdateTarget: (target: string, updates: any) => ipcRenderer.invoke('team-update-target', target, updates),
-
   // C2 Profiles
   profileList: () => ipcRenderer.invoke('profile-list'),
   profileGet: (name: string) => ipcRenderer.invoke('profile-get', name),

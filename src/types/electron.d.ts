@@ -50,8 +50,6 @@ export interface RedHawkApi {
   runGeoIp: (target: string) => Promise<any>;
   runReverseDns: (target: string) => Promise<any>;
   runPortHealth: (target: string, port: number) => Promise<any>;
-  // Google Dorking
-  runGoogleDork: (query: string) => Promise<any>;
 
   // Metasploit
   msfConnect: (host: string, port: number, password: string) => Promise<any>;
@@ -70,27 +68,6 @@ export interface RedHawkApi {
   phishGetCredentials: (campaignId: string) => Promise<any>;
   phishDeleteCampaign: (campaignId: string) => Promise<any>;
   phishImportPhishlet: () => Promise<{ success: boolean; message: string }>;
-
-  // Team / Collaboration
-  teamHeartbeat: (memberId: string, name: string, target?: string, tab?: string) => Promise<any>;
-  teamGetMembers: () => Promise<any[]>;
-  teamAddActivity: (entry: any) => Promise<any>;
-  teamGetActivity: (limit?: number) => Promise<any[]>;
-  teamAddFinding: (finding: any) => Promise<any>;
-  teamUpdateFinding: (id: string, updates: any) => Promise<any>;
-  teamGetFindings: (target?: string) => Promise<any[]>;
-  teamDeleteFinding: (id: string) => Promise<boolean>;
-  teamAddNote: (note: any) => Promise<any>;
-  teamGetNotes: (target?: string) => Promise<any[]>;
-  teamDeleteNote: (id: string) => Promise<boolean>;
-  teamAddTodo: (todo: any) => Promise<any>;
-  teamUpdateTodo: (id: string, updates: any) => Promise<any>;
-  teamGetTodos: () => Promise<any[]>;
-  teamDeleteTodo: (id: string) => Promise<boolean>;
-  teamGetTargets: () => Promise<any[]>;
-  teamCheckinTarget: (target: string, memberId: string, memberName: string) => Promise<any>;
-  teamCheckoutTarget: (target: string, memberId: string, memberName: string) => Promise<any>;
-  teamUpdateTarget: (target: string, updates: any) => Promise<any>;
 
   // C2 Server
   c2Start: (config: any) => Promise<any>;

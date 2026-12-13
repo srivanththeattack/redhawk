@@ -90,7 +90,7 @@ export class DependencyChecker {
   private async checkNmap(): Promise<DepDetail> {
     const which = getWhichCommand();
     try {
-      const result = execSync(`${which} nmap`, { stdio: 'pipe', timeout: 3000, shell: isWindows() });
+      const result = execSync(`${which} nmap`, { stdio: 'pipe', timeout: 3000 });
       const p = result.toString().trim().split('\n')[0];
       let ver = 'unknown';
       try {
@@ -113,7 +113,7 @@ export class DependencyChecker {
   private async checkPython(): Promise<DepDetail> {
     const py = getPythonCommand();
     try {
-      const result = execSync(`${py} --version`, { stdio: 'pipe', timeout: 3000, shell: isWindows() });
+      const result = execSync(`${py} --version`, { stdio: 'pipe', timeout: 3000 });
       return { installed: true, version: result.toString().trim(), detail: `Found on PATH (${py})` };
     } catch {
       if (isWindows() && fs.existsSync(paths.pythonExe)) {
@@ -126,7 +126,7 @@ export class DependencyChecker {
   private async checkPip(): Promise<DepDetail> {
     const py = getPythonCommand();
     try {
-      const result = execSync(`${py} -m pip --version`, { stdio: 'pipe', timeout: 3000, shell: isWindows() });
+      const result = execSync(`${py} -m pip --version`, { stdio: 'pipe', timeout: 3000 });
       return { installed: true, version: result.toString().trim(), detail: 'pip available' };
     } catch {
       return { installed: false, detail: 'pip not available. Install: ' + this.getPkgSuggestion('python3-pip') };
@@ -137,7 +137,7 @@ export class DependencyChecker {
 
   private async checkNodejs(): Promise<DepDetail> {
     try {
-      const result = execSync('node --version', { stdio: 'pipe', timeout: 3000, shell: isWindows() });
+      const result = execSync('node --version', { stdio: 'pipe', timeout: 3000 });
       return { installed: true, version: result.toString().trim(), detail: 'Node.js found on PATH' };
     } catch {
       const nodePaths = isWindows()
@@ -146,7 +146,7 @@ export class DependencyChecker {
       for (const p of nodePaths) {
         if (fs.existsSync(p)) {
           try {
-            const ver = execSync(`"${p}" --version`, { timeout: 3000, shell: isWindows() }).toString().trim();
+            const ver = execSync(`"${p}" --version`, { timeout: 3000 }).toString().trim();
             return { installed: true, path: p, version: ver, detail: 'Found in standard path' };
           } catch { return { installed: true, path: p, detail: 'Found (version unknown)' }; }
         }
@@ -161,7 +161,7 @@ export class DependencyChecker {
     for (const entry of getMetasploitSearchPaths()) {
       if (fs.existsSync(entry.p)) {
         try {
-          const ver = execSync(`"${entry.p}" --version 2>/dev/null || echo "unknown"`, { timeout: 3000, shell: isWindows() }).toString().trim();
+          const ver = execSync(`"${entry.p}" --version 2>/dev/null || echo "unknown"`, { timeout: 3000 }).toString().trim();
           return { installed: true, path: entry.p, version: ver, detail: `Found at ${entry.label}` };
         } catch { return { installed: true, path: entry.p, detail: `Found at ${entry.label}` }; }
       }
@@ -180,7 +180,7 @@ export class DependencyChecker {
   private async checkEvilginx(): Promise<DepDetail> {
     try {
       const which = getWhichCommand();
-      const result = execSync(`${which} evilginx2`, { stdio: 'pipe', timeout: 3000, shell: isWindows() });
+      const result = execSync(`${which} evilginx2`, { stdio: 'pipe', timeout: 3000 });
       return { installed: true, path: result.toString().trim().split('\n')[0], detail: 'Found on PATH' };
     } catch { /* not on PATH */ }
 

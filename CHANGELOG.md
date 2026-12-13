@@ -6,6 +6,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.3.0] — 2026-12-13
+
+### Added
+- **Native port scanner** (`redhawk portscan`, TUI `Ports` panel). Uses the frequency ranking from nmap's `nmap-services` so it probes the same `--top-ports` set, but runs in-process with a thread pool and `connect_timeout`. No nmap spawn, no XML round-trip. Banners are grabbed on open ports.
+- `redhawk services <port|name>`: lookup against the embedded `nmap-services` table (27k port/protocol rows).
+- **Web checks** (`redhawk web`, TUI `Web` panel): nikto-derived exposed-path, header, cookie and version-banner checks, threaded; `--dirs wordlist` for directory brute-force.
+- **Metasploit helpers**: `redhawk msfvenom` prints the `msfvenom` invocation; `redhawk listener` writes a `multi/handler` resource script; payload kinds `msf` and `msf-handler`.
+- TUI panels: `Ports` and `Web`.
+
+### Changed
+- Top-1000 loopback sweep: ~1.9s in-process (was an nmap process plus parsing).
+
+### Fixed
+- Installers check for Rust first and fail with an actionable message; `install.ps1` verifies a MinGW linker before choosing the GNU toolchain, broadcasts the PATH change so new terminals see it, and keeps `REG_EXPAND_SZ`.
+- Electron C2 refuses a non-loopback bind without a token, compares tokens in constant time, drops the `taskId:"0"` fallback, and never overwrites same-millisecond uploads.
+- Exfil: symlinked directory cycles are skipped instead of aborting the bundle; key creation is `create_new` on every platform; default output names get a numeric suffix instead of overwriting.
+- nmap WSL fallback runs under `timeout`, so a killed wrapper no longer leaves nmap running inside WSL.
+- TUI C2 result preview marks truncated output.
+
+---
+
+## [0.2.0] — 2026-12-08
+
+### Changed
+- **Terminal rewrite.** RedHawk is now a Rust TUI and CLI (`tui/`). Single binary; no Electron renderer, Node, or Python runtime for the core paths.
+- Native implementations for nmap XML parsing, WHOIS (TCP/43 with referrals), threaded subdomain enumeration, payload generation, exfil packaging (gzip + AES-256-GCM), and the C2 listener.
+- Install scripts (`install.ps1`, `install.sh`) build, install, and add `redhawk` to PATH.
+- Electron GUI retired; `src/App.tsx` now points at the terminal app. GUI components moved to `legacy/renderer/`.
+- The TUI implements the core five-panel subset. MSF, phishing, evasion, privesc, ops dashboard, terminal, and report export are not ported; they remain under `legacy/renderer/` as reference.
+
+### Removed
+- Team/collaboration hub, IPC handlers, preload methods, and declarations.
+- Split panes, settings panel, theme picker, kill-chain bar, and their state.
+- Collab REST routes from the C2 server.
+
+### Fixed
+- `getMetasploitSearchPaths` return type mismatch (`path` vs `p`) that broke `npm run typecheck`.
+- C2 results are now readable from the TUI: added `GET /api/tasks`, and the panel renders agents, tasks, and results.
+- C2 result spoofing: a result must match both the task and its owning agent, and is only accepted while the task is `sent`.
+- C2 listener: connection cap, write timeout, bounded task log, offline-agent reaping, poison-tolerant locking, and a length-hiding token comparison.
+- C2 uploads: basename sanitisation plus NTFS stream and reserved-name handling; no absolute path in the response.
+- C2 refuses a non-loopback bind without a token.
+- nmap: all `<host>` elements are parsed (CIDR discovery no longer truncated), targets beginning with `-` are rejected, and scans have a wall-clock timeout (`REDHAWK_SCAN_TIMEOUT`).
+- Recon: partial WHOIS responses are kept on timeout; subdomain lookups have a timeout and abort after repeated resolver failures.
+- Exfil: symlinked files are followed, bundle size is capped, and decryption no longer overwrites the previous bundle.
+- Payload: `ps1` now emits the plain script; `ps1-enc` the encoded command. Broken `xor`/`split` obfuscation removed.
+- Electron C2: the token is never serialized, auth/listener settings are locked while running, `/api/*` no longer sends wildcard CORS, results require task ownership, request bodies are capped, uploads go to `userData`, and `completedAt` is set on completion only.
+- Electron `c2-start` returns the redacted config; the dead `c2-event` channel and stale `runGoogleDork` declaration are gone.
+- Install: `install.sh` writes the correct rc file for bash/zsh/fish and appends once; `install.ps1` installs the GNU toolchain when needed and preserves PATH as `REG_EXPAND_SZ`.
+- Version drift: `package.json` and the op report both resolve 0.2.0 (`app.getVersion()`).
+- `tui/target/` is ignored by git.
+- `dependency.ts` passed a boolean to `execSync`'s `shell` option, which broke
+  `npm run build:electron`; the option is removed (Node uses the platform shell
+  by default).
+
+---
+
 ## [0.1.6] — 2026-07-15
 
 ### Added
