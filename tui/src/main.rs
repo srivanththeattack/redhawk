@@ -1,7 +1,7 @@
 //! RedHawk - terminal red teaming suite.
 //!
-//! The interactive TUI is the default entry point. Every panel is also exposed
-//! as a non-interactive subcommand so it works from scripts and CI.
+//! The interactive console is the default entry point. Every console command is
+//! also exposed as a non-interactive subcommand so it works from scripts and CI.
 
 mod c2;
 mod exfil;
@@ -261,7 +261,7 @@ fn main() -> Result<()> {
             payload,
             out,
         }) => {
-            let script = payload::msf_handler(&payload, &lhost, lport);
+            let script = payload::msf_handler(&payload, &lhost, lport)?;
             match out {
                 Some(path) => {
                     std::fs::write(&path, &script)?;

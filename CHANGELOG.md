@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Exfil: symlinked directory cycles are skipped instead of aborting the bundle; key creation is `create_new` on every platform; default output names get a numeric suffix instead of overwriting.
 - nmap WSL fallback runs under `timeout`, so a killed wrapper no longer leaves nmap running inside WSL.
 - TUI C2 result preview marks truncated output.
+- Console: scroll limit uses wrapped rows (long lines no longer push output out of reach); `shellcode` generation runs off the UI thread; the busy flag clears via RAII even if a job panics; command history no longer skips entries after `Esc`; `c2 run` refuses ambiguous prefixes, strips surrounding quotes and accepts `[::1]`; `ports` rejects a non-numeric top-N; `listener`/`msfvenom` reject whitespace in payload/format/output.
 
 ---
 

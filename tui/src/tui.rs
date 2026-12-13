@@ -20,6 +20,15 @@ enum Msg {
     Done,
 }
 
+/// Clears the busy flag on drop so a panicking job cannot wedge the console.
+struct JobDone(Sender<Msg>);
+
+impl Drop for JobDone {
+    fn drop(&mut self) {
+        let _ = self.0.send(Msg::Done);
+    }
+}
+
 struct App {
     log: Vec<String>,
     input: String,
@@ -67,7 +76,6 @@ impl App {
             let cut = self.log.len() - MAX_LOG;
             self.log.drain(0..cut);
         }
-        self.scroll_up = 0;
     }
 
     fn poll(&mut self) {
@@ -86,7 +94,7 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
-        if key.kind != KeyEventKind::Press {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -105,6 +113,7 @@ impl App {
             }
             KeyCode::Esc => {
                 self.input.clear();
+                self.hist_pos = self.history.len();
             }
             KeyCode::Tab => self.complete(),
             KeyCode::Up => self.history_prev(),
@@ -121,16 +130,18 @@ impl App {
 
     fn complete(&mut self) {
         const COMMANDS: &[&str] = &[
-            "help", "scan", "ports", "recon", "web", "payload", "msfvenom", "listener",
-            "exfil", "decrypt", "services", "profiles", "c2", "clear", "quit",
+            "help", "?", "scan", "ports", "recon", "web", "payload", "msfvenom", "listener",
+            "exfil", "decrypt", "services", "profiles", "c2", "clear", "quit", "exit",
         ];
         let first = self.input.split_whitespace().next().unwrap_or("");
         if self.input.contains(' ') || first.is_empty() {
             return;
         }
-        let mut matches = COMMANDS.iter().filter(|c| c.starts_with(first));
-        if let (Some(one), None) = (matches.next(), matches.next()) {
-            self.input = format!("{one} ");
+        let matches: Vec<&str> = COMMANDS.iter().copied().filter(|c| c.starts_with(first)).collect();
+        match matches.as_slice() {
+            [one] => self.input = format!("{one} "),
+            [] => {}
+            many => self.push_log(format!("matches: {}", many.join(" "))),
         }
     }
 
@@ -156,6 +167,7 @@ impl App {
         let line = self.input.trim().to_string();
         self.input.clear();
         if line.is_empty() {
+            self.hist_pos = self.history.len();
             return;
         }
         if self.history.last() != Some(&line) {
@@ -200,6 +212,7 @@ impl App {
                     return;
                 }
                 let tx = self.tx.clone();
+                let _done = JobDone(tx.clone());
                 std::thread::spawn(move || {
                     let result = recon::run_all(&target);
                     store::append_history(
@@ -212,7 +225,6 @@ impl App {
                         ),
                     );
                     let _ = tx.send(Msg::Log(recon::format(&result)));
-                    let _ = tx.send(Msg::Done);
                 });
             }
             "ports" => {
@@ -220,7 +232,16 @@ impl App {
                     self.push_log("usage: ports <target> [top-N]".to_string());
                     return;
                 };
-                let top = rest.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1000);
+                let top = match rest.get(1) {
+                    None => 1000,
+                    Some(s) => match s.parse::<usize>() {
+                        Ok(n) => n,
+                        Err(_) => {
+                            self.push_log("ports: top-N must be a number".to_string());
+                            return;
+                        }
+                    },
+                };
                 if top == 0 || top > 65535 {
                     self.push_log("ports: top-N must be 1-65535".to_string());
                     return;
@@ -230,6 +251,7 @@ impl App {
                 }
                 self.push_log(format!("[ports] {target} top-{top}"));
                 let tx = self.tx.clone();
+                let _done = JobDone(tx.clone());
                 std::thread::spawn(move || {
                     let list = services::top_ports(top, "tcp");
                     match portscan::scan(&target, &list, 256, Duration::from_millis(500)) {
@@ -245,7 +267,6 @@ impl App {
                             let _ = tx.send(Msg::Log(format!("port scan failed: {e:#}")));
                         }
                     }
-                    let _ = tx.send(Msg::Done);
                 });
             }
             "scan" => {
@@ -263,6 +284,7 @@ impl App {
                 }
                 self.push_log(format!("[scan] {target} profile={}", profile.id));
                 let tx = self.tx.clone();
+                let _done = JobDone(tx.clone());
                 std::thread::spawn(move || {
                     let out = nmap::run(&target, &profile).and_then(|xml| nmap::parse_all(&xml));
                     match out {
@@ -279,7 +301,6 @@ impl App {
                             let _ = tx.send(Msg::Log(format!("scan failed: {e:#}")));
                         }
                     }
-                    let _ = tx.send(Msg::Done);
                 });
             }
             "web" => {
@@ -287,12 +308,19 @@ impl App {
                     self.push_log("usage: web <url> [dirs=wordlist]".to_string());
                     return;
                 };
-                let wordlist = rest.iter().find_map(|p| p.strip_prefix("dirs=").map(str::to_string));
+                let wordlist = match rest.iter().find_map(|p| p.strip_prefix("dirs=").map(str::to_string)) {
+                    Some(w) if w.is_empty() => {
+                        self.push_log("web: dirs= needs a wordlist path".to_string());
+                        return;
+                    }
+                    other => other,
+                };
                 if !self.begin_busy() {
                     return;
                 }
                 self.push_log(format!("[web] {url}"));
                 let tx = self.tx.clone();
+                let _done = JobDone(tx.clone());
                 std::thread::spawn(move || {
                     let out = match wordlist {
                         Some(w) => webscan::brute(&url, &w, 16),
@@ -315,7 +343,6 @@ impl App {
                             let _ = tx.send(Msg::Log(format!("web scan failed: {e:#}")));
                         }
                     }
-                    let _ = tx.send(Msg::Done);
                 });
             }
             "payload" => {
@@ -330,6 +357,29 @@ impl App {
                     self.push_log("payload: lport must be a number".to_string());
                     return;
                 };
+                if rest[0] == "shellcode" {
+                    // msfvenom (via wsl on Windows) blocks for an unbounded
+                    // time; run it off the UI thread or Ctrl-C dies with it.
+                    if !self.begin_busy() {
+                        return;
+                    }
+                    let kind = rest[0].clone();
+                    let lhost = rest[1].clone();
+                    let tx = self.tx.clone();
+                    let _done = JobDone(tx.clone());
+                    self.push_log(format!("[payload] {kind} {lhost}:{port}"));
+                    std::thread::spawn(move || {
+                        match payload::generate(&kind, &lhost, port) {
+                            Ok(text) => {
+                                let _ = tx.send(Msg::Log(text));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Msg::Log(format!("payload failed: {e:#}")));
+                            }
+                        }
+                    });
+                    return;
+                }
                 match payload::generate(&rest[0], &rest[1], port) {
                     Ok(text) => {
                         store::append_history("payload", &rest[1], &rest[0]);
@@ -373,7 +423,10 @@ impl App {
                     return;
                 };
                 let name = rest.get(2).map(String::as_str).unwrap_or(payload::DEFAULT_MSF_PAYLOAD);
-                self.push_log(payload::msf_handler(name, &rest[0], port));
+                match payload::msf_handler(name, &rest[0], port) {
+                    Ok(script) => self.push_log(script),
+                    Err(e) => self.push_log(format!("listener: {e:#}")),
+                }
             }
             "exfil" => {
                 let Some(dir) = rest.first().cloned() else {
@@ -385,6 +438,7 @@ impl App {
                 }
                 let out = rest.get(1).cloned();
                 let tx = self.tx.clone();
+                let _done = JobDone(tx.clone());
                 std::thread::spawn(move || {
                     match exfil::package_dir(&dir, out.as_deref()) {
                         Ok(path) => {
@@ -400,7 +454,6 @@ impl App {
                             let _ = tx.send(Msg::Log(format!("exfil failed: {e:#}")));
                         }
                     }
-                    let _ = tx.send(Msg::Done);
                 });
             }
             "decrypt" => {
@@ -495,7 +548,7 @@ impl App {
                     return;
                 }
                 let target = &args[1];
-                let command = args[2..].join(" ");
+                let command = strip_quotes(&args[2..].join(" "));
                 let Some(server) = &self.c2 else {
                     self.push_log("c2 not running".to_string());
                     return;
@@ -504,16 +557,21 @@ impl App {
                     let n = server.broadcast(&command);
                     self.push_log(format!("queued on {n} agent(s)"));
                 } else {
-                    let agent = server
+                    let matches: Vec<_> = server
                         .agents()
                         .into_iter()
-                        .find(|a| a.id.starts_with(target.as_str()));
-                    match agent {
-                        Some(a) => match server.queue(&a.id, &command) {
+                        .filter(|a| a.id.starts_with(target.as_str()))
+                        .collect();
+                    match matches.as_slice() {
+                        [a] => match server.queue(&a.id, &command) {
                             Some(id) => self.push_log(format!("queued {id} on {}", a.id)),
                             None => self.push_log("queue failed".to_string()),
                         },
-                        None => self.push_log(format!("no agent matches {target}")),
+                        [] => self.push_log(format!("no agent matches {target}")),
+                        many => self.push_log(format!(
+                            "ambiguous prefix {target}: {}",
+                            many.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(" ")
+                        )),
                     }
                 }
             }
@@ -545,6 +603,7 @@ impl App {
             };
             ("127.0.0.1".to_string(), port)
         };
+        let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
         if port == 0 {
             self.push_log("c2: port must be 1-65535".to_string());
             return;
@@ -563,6 +622,17 @@ impl App {
             Err(e) => self.push_log(format!("c2 failed: {e:#}")),
         }
     }
+}
+
+/// Drop one matching pair of surrounding quotes from a command line.
+fn strip_quotes(s: &str) -> String {
+    let t = s.trim();
+    for q in ['"', '\''] {
+        if t.len() >= 2 && t.starts_with(q) && t.ends_with(q) {
+            return t[1..t.len() - 1].to_string();
+        }
+    }
+    t.to_string()
 }
 
 const HELP: &str = "\
@@ -597,18 +667,21 @@ fn ui(frame: &mut Frame, app: &mut App) {
     .split(area);
 
     let body_height = chunks[0].height.saturating_sub(2) as usize;
-    let max_scroll = app.log.len().saturating_sub(body_height) as u16;
-    let offset = max_scroll.saturating_sub(app.scroll_up.min(max_scroll));
     let body = Text::from(
         app.log
             .iter()
-            .map(|l| Line::from(l.clone()))
+            .map(|l| Line::from(l.as_str()))
             .collect::<Vec<_>>(),
     );
     let output = Paragraph::new(body)
         .block(Block::default().borders(Borders::ALL).title(" output "))
-        .wrap(Wrap { trim: false })
-        .scroll((offset, 0));
+        .wrap(Wrap { trim: false });
+    // Paragraph scrolls wrapped rows, so the scroll limit must be the wrapped
+    // height, not the number of log strings.
+    let total = output.line_count(chunks[0].width);
+    let max_scroll = total.saturating_sub(body_height).min(u16::MAX as usize) as u16;
+    let offset = max_scroll.saturating_sub(app.scroll_up.min(max_scroll));
+    let output = output.scroll((offset, 0));
     frame.render_widget(output, chunks[0]);
 
     let prompt = Paragraph::new(format!("redhawk > {}", app.input))
@@ -625,7 +698,7 @@ fn ui(frame: &mut Frame, app: &mut App) {
         .style(Style::default().fg(Color::DarkGray));
     frame.render_widget(line, chunks[2]);
 
-    let x = chunks[1].x + 1 + 11 + app.input.chars().count() as u16;
+    let x = chunks[1].x + 1 + 10 + app.input.chars().count() as u16;
     let y = chunks[1].y + 1;
     let max_x = chunks[1].x + chunks[1].width.saturating_sub(2);
     frame.set_cursor_position((x.min(max_x), y));
@@ -639,8 +712,10 @@ pub fn run() -> anyhow::Result<()> {
             app.poll();
             terminal.draw(|frame| ui(frame, &mut app))?;
             if event::poll(Duration::from_millis(100))? {
-                if let Event::Key(key) = event::read()? {
-                    app.handle_key(key);
+                match event::read()? {
+                    Event::Key(key) => app.handle_key(key),
+                    Event::Paste(text) => app.input.push_str(&text),
+                    _ => {}
                 }
             }
         }
