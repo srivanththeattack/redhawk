@@ -5,6 +5,7 @@
 
 mod c2;
 mod cli;
+mod console;
 mod exfil;
 mod nmap;
 mod payload;
@@ -12,7 +13,6 @@ mod portscan;
 mod recon;
 mod services;
 mod store;
-mod tui;
 mod webscan;
 
 use anyhow::Result;
@@ -21,14 +21,10 @@ use std::io::Write;
 fn main() -> Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
-        None => tui::run(),
+        None => console::run(),
         Some("-h" | "--help") => print_text(cli::HELP),
         Some("-V" | "--version") => print_text(&format!("redhawk {}", env!("CARGO_PKG_VERSION"))),
         Some(_) => {
-            let (command, _) = cli::route(&argv);
-            if command == "tui" {
-                return tui::run();
-            }
             let text = cli::dispatch(&argv)?;
             print_text(&text)
         }

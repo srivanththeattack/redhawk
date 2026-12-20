@@ -11,21 +11,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use std::time::Duration;
 
-pub const COMMANDS: &[&str] = &[
-    "ports", "portscan", "ps", "scan", "nmap", "recon", "whois", "web", "nikto", "payload",
-    "shell", "msfvenom", "listener", "handler", "exfil", "services", "svc", "profiles", "c2",
-    "help", "version", "clear", "quit", "exit",
-];
-
-/// Options offered by Tab completion in the console.
-pub const OPTIONS: &[&str] = &[
-    "-p", "-P", "-l", "-t", "-w", "-T", "-o", "-j", "-d", "-r", "-F", "-k", "--json",
-    "--output", "--ports", "--top", "--timing", "--threads", "--timeout", "--lhost", "--lport",
-    "--payload", "--format", "--token", "--dirs", "--decrypt", "--obfuscate", "--profile",
-    "--script", "--args", "--syn", "--connect", "--service", "--udp", "--scripts",
-    "--aggressive", "--os", "--discovery", "--fragment", "--no-dns", "--no-ping",
-];
-
 /// Options accepted alongside any command.
 #[derive(Debug, Default)]
 pub struct Opts {
@@ -71,10 +56,10 @@ fn threads_for(t: Option<u8>) -> usize {
     match t.unwrap_or(4) {
         0 => 8,
         1 => 16,
-        2 => 48,
-        3 => 128,
-        5 => 512,
-        _ => 256,
+        2 => 64,
+        3 => 256,
+        5 => 2048,
+        _ => 1024,
     }
 }
 
@@ -83,8 +68,9 @@ fn timeout_ms_for(t: Option<u8>) -> u64 {
         0 => 3000,
         1 => 2000,
         2 => 1000,
-        5 => 200,
-        _ => 500,
+        3 => 500,
+        5 => 150,
+        _ => 400,
     }
 }
 
@@ -108,7 +94,7 @@ pub fn canonical(name: &str) -> &str {
 /// native `ports` scanner, and any nmap engine switch makes it `scan`.
 pub fn route(tokens: &[String]) -> (&'static str, &[String]) {
     let Some(first) = tokens.first() else {
-        return ("tui", &[]);
+        return ("", &[]);
     };
     if !first.starts_with('-') {
         let cmd = canonical(first);
@@ -140,7 +126,6 @@ fn fixed_command(name: &str) -> Option<&'static str> {
         "version" => "version",
         "clear" => "clear",
         "quit" => "quit",
-        "tui" | "interactive" => "tui",
         _ => return None,
     })
 }
@@ -382,7 +367,7 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
     match command {
         "help" => Ok(HELP.to_string()),
         "version" => Ok(format!("redhawk {}", env!("CARGO_PKG_VERSION"))),
-        "quit" | "clear" | "tui" => Ok(String::new()),
+        "quit" | "clear" => Ok(String::new()),
         "profiles" => {
             let mut out = String::new();
             for p in nmap::profiles() {
@@ -417,7 +402,7 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
 /// Reject options a command never reads. Silent ignores hide typos and, worse,
 /// make the wrong scan look authoritative.
 fn check_options(command: &str, o: &Opts) -> Result<()> {
-    if matches!(command, "help" | "version" | "quit" | "clear" | "tui") {
+    if matches!(command, "help" | "version" | "quit" | "clear") {
         return Ok(());
     }
     let host_cmd = matches!(command, "payload" | "msfvenom" | "listener" | "c2");
@@ -516,10 +501,27 @@ fn ports(opts: &Opts) -> Result<String> {
     let threads = opts.threads.unwrap_or_else(|| threads_for(opts.timing)).max(1);
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or_else(|| timeout_ms_for(opts.timing)).max(50));
 
+    // Targets run side by side, sharing the thread budget so N targets do not
+    // multiply the concurrency or the runtime.
+    let per_target = (threads / opts.args.len()).max(1);
+    let results: Vec<Result<portscan::ScanReport>> = std::thread::scope(|s| {
+        let handles: Vec<_> = opts
+            .args
+            .iter()
+            .map(|target| {
+                let selected = &selected;
+                s.spawn(move || portscan::scan(target, selected, per_target, timeout))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err(anyhow!("scanner thread panicked"))))
+            .collect()
+    });
     let mut reports = Vec::new();
     let mut failures: Vec<String> = Vec::new();
-    for target in &opts.args {
-        match portscan::scan(target, &selected, threads, timeout) {
+    for (target, result) in opts.args.iter().zip(results) {
+        match result {
             Ok(report) => reports.push(report),
             Err(e) => failures.push(format!("{target}: {e:#}")),
         }
@@ -848,8 +850,8 @@ COMMANDS
   exfil      gzip + AES-256-GCM bundle
   services   nmap-services lookup
   profiles   list nmap scan profiles
-  c2         token-gated HTTP listener
-  clear      clear the console output
+  c2         token-gated HTTP listener (CLI: c2 [host:port] -k token)
+  clear      clear the screen
   quit       leave the console
 
 TARGET OPTIONS
@@ -876,6 +878,10 @@ PAYLOADS AND C2
   listener -l <lhost> -P <lport> [-p payload] [-o file.rc]
   c2 [host:port] [-l host] [-P port] [-k token]
 
+CONSOLE C2
+  c2 start [host:port] [-l host] [-P port] [-k token]
+  c2 stop | status | agents | tasks | run <agent|all> <command>
+
 EXAMPLES
   redhawk 10.0.0.5
   redhawk -sV -p 1-1024 10.0.0.5
@@ -885,11 +891,7 @@ EXAMPLES
   redhawk payload bash -l 10.0.0.5 -P 4444
 
   Options follow the command word; a bare target runs `ports`.
-  `?` and `help` print this text.
-
-KEYS (console)
-  Enter run   Tab complete   Up/Down history   PgUp/PgDn scroll
-  Ctrl-C quit   Ctrl-L clear   Esc clear line";
+  `?` and `help` print this text.";
 
 #[cfg(test)]
 mod tests {

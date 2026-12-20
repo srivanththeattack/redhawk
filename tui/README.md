@@ -1,7 +1,7 @@
 # RedHawk (terminal)
 
 Rust rewrite of the RedHawk red-teaming suite. Single binary, no Electron, no
-Node, no Python runtime. Runs as an interactive TUI or as subcommands.
+Node, no Python runtime. Runs as an interactive line console or as subcommands.
 
 ## Install
 
@@ -71,8 +71,9 @@ Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 
 ## Interactive console
 
-`redhawk` is a single-pane console in the msfconsole style: output above, one
-prompt below. It parses the same grammar as the binary.
+`redhawk` opens an msfconsole-style line console: a `redhawk > ` prompt reading
+one line at a time, no alternate screen. It parses the same grammar as the
+binary.
 
 ```text
 10.0.0.5                            bare target -> native top-1000 scan
@@ -88,14 +89,9 @@ c2 start 127.0.0.1:8080 | stop | status | agents | tasks
 c2 run <agent|all> <command>
 help | clear | quit
 ```
-c2 run <agent|all> <command>
-clear                               clear output
-quit                                exit
-```
 
-Keys: `Enter` run, `Tab` complete, `Up`/`Down` history, `PgUp`/`PgDn` scroll,
-`Esc` clear line, `Ctrl-C` quit, `Ctrl-L` clear output. Long jobs run in a
-background thread; the status bar reads `busy` until they finish.
+Commands run in the foreground; `c2` listener events print as `[c2] ...` lines
+while the prompt waits. `quit` or EOF exits.
 
 ## How the pieces work
 
@@ -103,8 +99,9 @@ background thread; the status bar reads `busy` until they finish.
   A/AAAA records, NS/MX/TXT via `nslookup`, and a 12-thread subdomain sweep
   against a built-in wordlist.
 - **Ports** — native threaded connect scan over the `nmap-services` top-ports
-  table (same ranking nmap uses). In-process, no child process; banner grab on
-  open ports.
+  table (same ranking nmap uses). In-process, no child process; sweep and
+  banner grab are separate phases, banners run in parallel with a 300 ms cap,
+  and multiple targets share the thread budget.
 - **Scan** — one nmap invocation built from the switches you pass (`-sV`,
   `-sU`, `-p`, `-T`), or from a named profile. XML is parsed with `roxmltree`;
   multi-host reports (CIDR discovery) are all parsed. Scans have a wall-clock

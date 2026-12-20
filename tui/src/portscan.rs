@@ -15,6 +15,11 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// Upper bound on the banner phase: silent open services would otherwise each
+/// hold a socket for the full read timeout.
+const BANNER_TIMEOUT: Duration = Duration::from_millis(300);
+const BANNER_THREADS: usize = 256;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PortResult {
     pub port: u16,
@@ -44,11 +49,13 @@ pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Res
         .with_context(|| format!("could not resolve {host}"))?
         .next()
         .with_context(|| format!("{host} resolved to no addresses"))?;
-    let ip = addr.ip().to_string();
+    let ip = addr.ip();
 
-    let threads = threads.clamp(1, 1024).min(ports.len());
+    // Phase 1: connect sweep. Nothing but the connect happens on these threads,
+    // so a silent open port cannot stall the scan for the banner timeout.
+    let threads = threads.clamp(1, 4096).min(ports.len());
     let queue = Mutex::new(ports.iter().copied().collect::<VecDeque<u16>>());
-    let found: Mutex<Vec<PortResult>> = Mutex::new(Vec::new());
+    let found: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -60,32 +67,64 @@ pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Res
                         None => break,
                     }
                 };
-                let sock_addr = SocketAddr::new(addr.ip(), port);
-                let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, timeout) else {
-                    continue;
-                };
-                let banner = grab_banner(&mut stream, port, timeout);
-                let service = services::name_for(port, "tcp")
-                    .unwrap_or("unknown")
-                    .to_string();
-                let mut out = found.lock().unwrap_or_else(|e| e.into_inner());
-                out.push(PortResult {
-                    port,
-                    proto: "tcp".to_string(),
-                    service,
-                    open: true,
-                    banner,
-                });
+                if TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).is_ok() {
+                    found.lock().unwrap_or_else(|e| e.into_inner()).push(port);
+                }
             });
         }
     });
 
-    let mut open = found.into_inner().unwrap_or_else(|e| e.into_inner());
-    open.sort_by_key(|p| p.port);
+    let mut open_ports = found.into_inner().unwrap_or_else(|e| e.into_inner());
+    open_ports.sort_unstable();
+
+    // Phase 2: banners, in parallel and time-boxed. Reconnecting avoids holding
+    // one descriptor per open port across a full-range scan.
+    let banners: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; open_ports.len()]);
+    let jobs = Mutex::new(
+        open_ports
+            .iter()
+            .enumerate()
+            .map(|(i, &port)| (i, port))
+            .collect::<VecDeque<(usize, u16)>>(),
+    );
+    let workers = open_ports.len().min(BANNER_THREADS);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let job = {
+                    let mut q = jobs.lock().unwrap_or_else(|e| e.into_inner());
+                    match q.pop_front() {
+                        Some(j) => j,
+                        None => break,
+                    }
+                };
+                let (i, port) = job;
+                let banner = TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout)
+                    .ok()
+                    .and_then(|mut stream| grab_banner(&mut stream, port));
+                banners.lock().unwrap_or_else(|e| e.into_inner())[i] = banner;
+            });
+        }
+    });
+
+    let banners = banners.into_inner().unwrap_or_else(|e| e.into_inner());
+    let open = open_ports
+        .into_iter()
+        .zip(banners)
+        .map(|(port, banner)| PortResult {
+            port,
+            proto: "tcp".to_string(),
+            service: services::name_for(port, "tcp")
+                .unwrap_or("unknown")
+                .to_string(),
+            open: true,
+            banner,
+        })
+        .collect();
 
     Ok(ScanReport {
         host: host.to_string(),
-        address: ip,
+        address: ip.to_string(),
         scanned: ports.len(),
         open,
         duration_ms: started.elapsed().as_millis(),
@@ -93,9 +132,9 @@ pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Res
 }
 
 /// Many services announce themselves unprompted. HTTP(S) needs a request.
-fn grab_banner(stream: &mut TcpStream, port: u16, timeout: Duration) -> Option<String> {
-    let _ = stream.set_read_timeout(Some(timeout.min(Duration::from_millis(750))));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+fn grab_banner(stream: &mut TcpStream, port: u16) -> Option<String> {
+    let _ = stream.set_read_timeout(Some(BANNER_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(BANNER_TIMEOUT));
 
     if matches!(
         port,

@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.3.1] — 2026-12-20
+
+### Changed
+- **TUI removed.** `redhawk` with no arguments now opens a plain line console
+  (`redhawk > ` prompt, stdin loop) instead of a full-screen ratatui interface.
+  `ratatui` and `crossterm` are gone; the `tui` command no longer exists.
+  `clear`, `help`, `quit`, EOF and the stateful `c2` subcommands still work;
+  C2 listener events print as `[c2] ...` lines from a background thread.
+- **Faster native port scan.** The connect sweep no longer grabs banners
+  inline: banners run in a second phase, in parallel, with a 300 ms cap, so a
+  silent open port cannot hold a worker thread for the read timeout. Timing
+  templates raised: `-T4` is 1024 threads / 400 ms (was 256 / 500), `-T5` is
+  2048 / 150 ms (was 512 / 200), `-T3` is 256 / 500 ms, `-T2` is 64 / 1000 ms.
+  Multiple targets scan in parallel on a shared thread budget.
+  Loopback top-1000: ~0.77 s at default (was ~2.1 s), ~0.53 s at `-T5`;
+  `-p-` full range: ~8 s at `-T5` (was ~27 s).
+
+---
+
 ## [0.3.0] — 2026-12-13
 
 ### Added

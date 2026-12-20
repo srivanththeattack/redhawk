@@ -85,9 +85,10 @@ script).
 
 ## Interactive console
 
-`redhawk` opens a single-pane console modelled on msfconsole: one scrolling
-output area and one prompt. The console parses the **same grammar as the
-binary**, so anything you can pipe a shell command into works as a typed line.
+`redhawk` opens an msfconsole-style line console: a `redhawk > ` prompt that
+reads one line at a time, no alternate screen and no raw mode, so it also works
+over pipes. The console parses the **same grammar as the binary**, so anything
+you can run from the shell works as a typed line.
 
 ```text
 10.0.0.5                            bare target -> native top-1000 scan
@@ -105,17 +106,19 @@ help                                command reference
 clear | quit
 ```
 
-Keys: `Enter` run, `Tab` complete, `Up`/`Down` history, `PgUp`/`PgDn` scroll,
-`Esc` clear the line, `Ctrl-C` quit, `Ctrl-L` clear. Network work runs on a
-worker thread; the status bar shows `busy` until it finishes.
+Commands run in the foreground; `c2` listener events print as `[c2] ...` lines
+while the prompt waits. `quit` or EOF (Ctrl-Z / Ctrl-D) exits.
 
 ### Ports and web checks
 
 The port scanner uses `nmap-services`' frequency ranking, which is exactly what
 nmap uses to pick `--top-ports`, so it probes the same ports nmap would. It
-runs in-process with a thread pool and `connect_timeout`; use it when you want
-the open-port list and nothing else. Use `scan` when you need version
-detection, NSE, OS fingerprinting or UDP.
+runs in-process: a connect sweep with a thread pool, then a separate parallel,
+time-boxed banner pass so a silent open service never stalls the sweep. Timing
+templates set threads and connect timeout: `-T4` (default) is 1024 threads /
+400 ms, `-T5` is 2048 / 150 ms. Multiple targets scan side by side on a shared
+thread budget. Use `scan` when you need version detection, NSE, OS
+fingerprinting or UDP.
 
 `web` maps to the useful half of nikto: exposed VCS/env/backup paths, missing
 security headers, cookie flags and version banners. `--dirs` switches to a
@@ -157,7 +160,7 @@ naming on Metasploit's payload scheme; no code is copied from either.
 ## Legacy Electron backend
 
 `electron/`, `src/`, and `python/` are retained as the porting source. The
-Electron GUI is retired and `src/App.tsx` points at the terminal app. The TUI
+Electron GUI is retired and `src/App.tsx` points at the terminal app. The CLI
 implements the core terminal subset; the remaining Electron panels (MSF,
 phishing, evasion, privesc, ops dashboard, terminal, report export) are not
 ported and stay in `legacy/renderer/` as reference. `package.json` still builds
