@@ -68,6 +68,7 @@ redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>             nmap-services lookup
 redhawk profiles                         list nmap profiles
 redhawk c2 [host:port] [-l host] [-P port] [-k token]
+redhawk phish [flags]                     RedHawk Phish (evilginx2 fork)
 ```
 
 Target options: `-p <spec>` (`22,80` · `1-1024` · `-` for all 65535),
@@ -108,6 +109,19 @@ clear | quit
 
 Commands run in the foreground; `c2` listener events print as `[c2] ...` lines
 while the prompt waits. `quit` or EOF (Ctrl-Z / Ctrl-D) exits.
+
+### RedHawk Phish
+
+`phish/` is a fork of evilginx2 3.3.0 rebuilt for the suite. `redhawk phish`
+(installed binary `redhawk-phish`) launches its console with the same flags,
+phishlets and config format; config defaults to `~/.redhawk-phish`, phishlets are looked up
+next to the binary, in `$XDG_DATA_HOME/redhawk-phish` (default
+`~/.local/share/redhawk-phish`) and in `/usr/share/redhawk-phish`. Upstream ads are gone, TLS leaf certs use ECDSA P-256
+instead of RSA-1024, and the per-request hot paths (`patchUrls` body rewriting
+and `<script>` injection) are implemented in Rust via cgo: ~29x faster on a
+14 KB body, with a fix for `$` expansion in injected scripts. Requires Go and
+gcc to build; the installer skips it if either is missing. Details in
+`phish/README.md`.
 
 ### Ports and web checks
 

@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.4.0] — 2026-12-20
+
+### Added
+- **RedHawk Phish** (`redhawk phish`, `phish/`): fork of evilginx2 3.3.0 in the
+  suite. Same phishlets, console and config; config dir is `~/.redhawk-phish`,
+  upsell banners removed, module path `github.com/srivanththeattack/redhawk/phish`.
+- Rust `phishcore` staticlib (cgo) replaces the proxy hot paths:
+  `patchUrls` (both URL passes over response bodies, query values and POST
+  fields) and `injectJavascriptIntoBody`. URL patterns compiled once per
+  process. Benchmark: 0.29 ms vs 8.3 ms on a 14 KB body (Go heap allocs 4 vs 837).
+- Installers build and install `redhawk-phish` plus phishlets/redirectors when
+  Go and gcc are present.
+
+### Fixed / Improved (phish fork)
+- Injected scripts and OpenGraph meta tags are inserted literally; upstream's
+  `ReplaceAllString` expanded `$1`, `$name` and `${name}` in them (JS `$el`
+  vanished, `Win $100` became the match).
+- Per-request regex compiles removed: `/s/` routes, JSON/form content-type
+  checks, OpenGraph `<head>` injection, and cached phishlet `sub_filters` /
+  lure user-agent filters.
+- TLS leaf certificates use ECDSA P-256 instead of RSA-1024 (faster to mint,
+  stronger); existing RSA CA still signs them. `tlsCache` is now mutex-guarded
+  (concurrent first-time handshakes could crash the map).
+- `core/rustbridge_test.go` checks the Rust rewriter against the original Go
+  implementation and the injector against the old regex behavior.
+
+---
+
 ## [0.3.1] — 2026-12-20
 
 ### Changed

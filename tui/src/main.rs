@@ -24,11 +24,38 @@ fn main() -> Result<()> {
         None => console::run(),
         Some("-h" | "--help") => print_text(cli::HELP),
         Some("-V" | "--version") => print_text(&format!("redhawk {}", env!("CARGO_PKG_VERSION"))),
+        Some("phish") => match run_phish(&argv[1..]) {
+            Ok(code) if code != 0 => std::process::exit(code),
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        },
         Some(_) => {
             let text = cli::dispatch(&argv)?;
             print_text(&text)
         }
     }
+}
+
+/// Run the bundled RedHawk Phish binary (evilginx2 fork) next to this one,
+/// passing args straight through with inherited stdio. Returns its exit code.
+pub(crate) fn run_phish(args: &[String]) -> Result<i32> {
+    let name = if cfg!(windows) {
+        "redhawk-phish.exe"
+    } else {
+        "redhawk-phish"
+    };
+    let exe = std::env::current_exe()?
+        .parent()
+        .map(|d| d.join(name))
+        .unwrap_or_else(|| name.into());
+    if !exe.exists() {
+        anyhow::bail!(
+            "redhawk-phish not found at {}; build phish/ or rerun the installer",
+            exe.display()
+        );
+    }
+    let status = std::process::Command::new(&exe).args(args).status()?;
+    Ok(status.code().unwrap_or(1))
 }
 
 /// Write to stdout, treating a closed pipe (`| head`) as success rather than

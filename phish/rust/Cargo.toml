@@ -1,0 +1,19 @@
+[package]
+name = "phishcore"
+version = "0.1.0"
+edition = "2021"
+description = "Rust hot paths for RedHawk Phish (body URL rewriting and script injection)"
+license = "BSD-3-Clause"
+
+[lib]
+name = "phishcore"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

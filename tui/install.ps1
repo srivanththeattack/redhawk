@@ -77,11 +77,16 @@ function Remove-FromUserPath([string]$entry) {
 }
 
 if ($Uninstall) {
-    if (Test-Path $exePath) { Remove-Item $exePath -Force }
-    Remove-FromUserPath $installDir
-    $root = Join-Path $env:LOCALAPPDATA 'RedHawk'
-    if (Test-Path $root) { Remove-Item $root -Recurse -Force }
-    Write-Host "Removed RedHawk from $root and the user PATH."
+    try {
+        if (Test-Path $exePath) { Remove-Item $exePath -Force }
+        Remove-FromUserPath $installDir
+        $root = Join-Path $env:LOCALAPPDATA 'RedHawk'
+        if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+        Write-Host "Removed RedHawk from $root and the user PATH."
+    } catch {
+        Write-Host "Uninstall incomplete (is redhawk still running?): $($_.Exception.Message)"
+    }
+    Write-Host "Left in place: $env:USERPROFILE\.redhawk-phish (phish config, CA key, certs) and $env:APPDATA\RedHawk. Delete them manually if you want them gone."
     exit 0
 }
 
@@ -123,6 +128,28 @@ try {
 
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     Copy-Item $built $exePath -Force
+
+    # RedHawk Phish (evilginx2 fork): optional, needs Go and gcc for the Rust/cgo link.
+    $phishRoot = Join-Path (Split-Path -Parent $root) 'phish'
+    $phishExe = Join-Path $installDir 'redhawk-phish.exe'
+    if ((Test-Path $phishRoot) -and (Get-Command go -ErrorAction SilentlyContinue) -and
+        ((Get-Command gcc -ErrorAction SilentlyContinue) -or (Get-Command x86_64-w64-mingw32-gcc -ErrorAction SilentlyContinue))) {
+        Write-Host "Building RedHawk Phish (release)..."
+        try {
+            Ensure-GnuToolchain
+            & (Join-Path $phishRoot 'build.ps1') | Out-Null
+            $phishBuilt = Join-Path $phishRoot 'build\redhawk-phish.exe'
+            if (-not (Test-Path $phishBuilt)) { throw 'build output not found' }
+            Copy-Item $phishBuilt $phishExe -Force
+            Copy-Item (Join-Path $phishRoot 'phishlets') (Join-Path $installDir 'phishlets') -Recurse -Force
+            Copy-Item (Join-Path $phishRoot 'redirectors') (Join-Path $installDir 'redirectors') -Recurse -Force
+            Write-Host "Installed: $phishExe"
+        } catch {
+            Write-Host "Skipping redhawk-phish: $($_.Exception.Message)"
+        }
+    } else {
+        Write-Host "Skipping redhawk-phish (needs Go and gcc)."
+    }
 
     $userPath = Get-UserPath
     $already = $userPath -split ';' | Where-Object { $_.TrimEnd('\') -eq $installDir.TrimEnd('\') }

@@ -1,0 +1,3 @@
+# The URL patterns are embedded verbatim in the Rust staticlib; never convert
+# their line endings or add a trailing newline.
+*.regex -text

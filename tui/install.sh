@@ -19,6 +19,23 @@ BIN_DIR="${HOME}/.local/bin"
 mkdir -p "$BIN_DIR"
 install -m 755 target/release/redhawk "$BIN_DIR/redhawk"
 
+# RedHawk Phish (evilginx2 fork): optional, needs Go and a C compiler.
+PHISH_DIR="../phish"
+if [ -d "$PHISH_DIR" ] && command -v go >/dev/null 2>&1 && command -v "${CC:-cc}" >/dev/null 2>&1; then
+  if (cd "$PHISH_DIR" && ./build.sh); then
+    install -m 755 "$PHISH_DIR/build/redhawk-phish" "$BIN_DIR/redhawk-phish"
+    DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/redhawk-phish"
+    mkdir -p "$DATA_DIR"
+    cp -R "$PHISH_DIR/phishlets" "$DATA_DIR/"
+    cp -R "$PHISH_DIR/redirectors" "$DATA_DIR/"
+    echo "Installed: $BIN_DIR/redhawk-phish"
+  else
+    echo "Skipping redhawk-phish (build failed)" >&2
+  fi
+else
+  echo "Skipping redhawk-phish (needs go and a C compiler)"
+fi
+
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
   *)

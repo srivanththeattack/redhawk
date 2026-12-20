@@ -64,6 +64,14 @@ impl Console {
                 return true;
             }
         };
+        if tokens.first().map(String::as_str) == Some("phish") {
+            match crate::run_phish(&tokens[1..]) {
+                Ok(0) => {}
+                Ok(code) => print_out(&format!("redhawk-phish exited with status {code}")),
+                Err(e) => print_out(&format!("{e:#}")),
+            }
+            return true;
+        }
         let (command, _) = cli::route(&tokens);
         match command {
             "quit" => return false,

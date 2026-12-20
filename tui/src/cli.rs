@@ -851,6 +851,7 @@ COMMANDS
   services   nmap-services lookup
   profiles   list nmap scan profiles
   c2         token-gated HTTP listener (CLI: c2 [host:port] -k token)
+  phish      launch RedHawk Phish (evilginx2 fork): redhawk phish [flags]
   clear      clear the screen
   quit       leave the console
 

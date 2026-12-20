@@ -58,7 +58,11 @@ redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>
 redhawk profiles
 redhawk c2 [host:port] [-l host] [-P port] [-k token]
+redhawk phish [flags]                    RedHawk Phish (evilginx2 fork)
 ```
+
+`redhawk phish` execs `redhawk-phish` from the same directory (see
+`../phish/README.md`).
 
 Target options: `-p`, `--top`, `-T` (thread/timeout template), `-t` threads,
 `-w` timeout-ms, `-r` wordlist. Output: `-j/--json`, `-o <file>`.
