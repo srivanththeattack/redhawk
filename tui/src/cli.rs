@@ -883,6 +883,17 @@ CONSOLE C2
   c2 start [host:port] [-l host] [-P port] [-k token]
   c2 stop | status | agents | tasks | run <agent|all> <command>
 
+PHISH (evilginx2 fork; `redhawk phish [flags]` opens its own console)
+  redhawk phish [-p dir] [-t dir] [-c dir] [-debug] [-developer] [-v]
+  -p <dir>       phishlets directory (default: ./phishlets next to binary)
+  -t <dir>       HTML redirectors directory
+  -c <dir>       config + CA directory (default: ~/.redhawk-phish)
+  -debug         verbose log
+  -developer     self-signed certs, no ACME
+  -v             print version
+  console: type `help` inside it (phishlets, lures, sessions, config,
+  blacklist, proxy, ...)
+
 EXAMPLES
   redhawk 10.0.0.5
   redhawk -sV -p 1-1024 10.0.0.5
@@ -890,6 +901,7 @@ EXAMPLES
   redhawk scan -sV -sC --top 500 10.0.0.5
   redhawk web -r words.txt https://lab.local
   redhawk payload bash -l 10.0.0.5 -P 4444
+  redhawk phish -developer
 
   Options follow the command word; a bare target runs `ports`.
   `?` and `help` print this text.";
