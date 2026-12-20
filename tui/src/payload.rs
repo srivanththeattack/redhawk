@@ -13,12 +13,26 @@ pub const KINDS: &[&str] = &[
 /// Default msfvenom payload. Metasploit's own naming scheme.
 pub const DEFAULT_MSF_PAYLOAD: &str = "windows/x64/meterpreter/reverse_tcp";
 
+/// The host is interpolated into printable msfvenom lines, resource scripts and
+/// reverse shells, so it must not be able to break out of its field.
+fn check_host(lhost: &str) -> Result<()> {
+    let host = lhost.trim();
+    if host.is_empty() {
+        bail!("lhost is empty");
+    }
+    let ok = host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_' | '[' | ']'));
+    if !ok {
+        bail!("invalid lhost (hostname or IP only): {lhost:?}");
+    }
+    Ok(())
+}
+
 /// Build the msfvenom invocation from Metasploit's payload/encoder naming.
 /// Nothing is executed; the operator runs it where Metasploit lives.
 pub fn msfvenom_command(payload: &str, lhost: &str, lport: u16, format: &str, out: &str) -> Result<String> {
-    if lhost.trim().is_empty() {
-        bail!("lhost is empty");
-    }
+    check_host(lhost)?;
     if payload.trim().is_empty() || payload.contains(char::is_whitespace) {
         bail!("invalid msf payload name: {payload:?}");
     }
@@ -35,9 +49,7 @@ pub fn msfvenom_command(payload: &str, lhost: &str, lport: u16, format: &str, ou
 
 /// `multi/handler` resource script that catches the payload above.
 pub fn msf_handler(payload: &str, lhost: &str, lport: u16) -> Result<String> {
-    if lhost.trim().is_empty() {
-        bail!("lhost is empty");
-    }
+    check_host(lhost)?;
     if payload.trim().is_empty() || payload.contains(char::is_whitespace) {
         bail!("invalid msf payload name: {payload:?}");
     }
@@ -51,9 +63,7 @@ exploit -j -z\n"
 
 pub fn generate(kind: &str, lhost: &str, lport: u16) -> Result<String> {
     let lhost = lhost.trim();
-    if lhost.is_empty() {
-        bail!("lhost is empty");
-    }
+    check_host(lhost)?;
 
     let out = match kind {
         "ps1" => ps1_script(lhost, lport),

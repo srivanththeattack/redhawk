@@ -117,15 +117,23 @@ pub struct Port {
     pub version: Option<String>,
 }
 
-/// Output flags are managed by the caller (`-oX -`), and `-iL` would bypass
-/// target validation, so both are refused in passthrough args.
+/// Output and input-list flags are managed by the caller, and a local script
+/// path or random-target generator would escape the validated target list, so
+/// all are refused in passthrough args.
 fn validate_extra(args: &[String]) -> Result<()> {
-    for a in args {
+    for (i, a) in args.iter().enumerate() {
         if a.starts_with("-o") && a != "-oX" {
             bail!("--args may not set an output format ({a}); use --output");
         }
-        if a == "-oX" || a == "-iL" || a.starts_with("-iL") {
+        if a == "-oX" || a.starts_with("-i") {
             bail!("--args may not override {a}");
+        }
+        if a == "--script" || a.starts_with("--script-args") {
+            if let Some(value) = args.get(i + 1) {
+                if value.contains(['/', '\\']) || value.ends_with(".nse") {
+                    bail!("--args may not load a local script ({value}); pass a category with --script");
+                }
+            }
         }
     }
     Ok(())
@@ -272,9 +280,8 @@ pub fn parse_all(xml: &str) -> Result<Vec<NmapResult>> {
     {
         results.push(parse_host(root, host));
     }
-    if results.is_empty() {
-        bail!("nmap XML contains no host element");
-    }
+    // A discovery scan with nothing up returns zero hosts; that is a result,
+    // not a parse failure.
     Ok(results)
 }
 

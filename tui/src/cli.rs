@@ -12,8 +12,18 @@ use serde::Serialize;
 use std::time::Duration;
 
 pub const COMMANDS: &[&str] = &[
-    "ports", "scan", "recon", "web", "payload", "msfvenom", "listener", "exfil", "services",
-    "profiles", "c2", "help", "version", "clear", "quit",
+    "ports", "portscan", "ps", "scan", "nmap", "recon", "whois", "web", "nikto", "payload",
+    "shell", "msfvenom", "listener", "handler", "exfil", "services", "svc", "profiles", "c2",
+    "help", "version", "clear", "quit", "exit",
+];
+
+/// Options offered by Tab completion in the console.
+pub const OPTIONS: &[&str] = &[
+    "-p", "-P", "-l", "-t", "-w", "-T", "-o", "-j", "-d", "-r", "-F", "-k", "--json",
+    "--output", "--ports", "--top", "--timing", "--threads", "--timeout", "--lhost", "--lport",
+    "--payload", "--format", "--token", "--dirs", "--decrypt", "--obfuscate", "--profile",
+    "--script", "--args", "--syn", "--connect", "--service", "--udp", "--scripts",
+    "--aggressive", "--os", "--discovery", "--fragment", "--no-dns", "--no-ping",
 ];
 
 /// Options accepted alongside any command.
@@ -139,14 +149,33 @@ fn fixed_command(name: &str) -> Option<&'static str> {
 /// describe what the native connect scanner already does, so they do not
 /// promote the line to the nmap engine.
 fn engine(tokens: &[String]) -> bool {
-    tokens.iter().any(|arg| {
-        let flag = arg.trim_start_matches('-');
-        let flag = flag.split('=').next().unwrap_or(flag);
-        flag == "script"
-            || NMAP_SWITCHES
-                .iter()
-                .any(|(k, _)| *k == flag && *k != "sT" && *k != "Pn")
-    })
+    const LONG: &[&str] = &[
+        "script",
+        "profile",
+        "args",
+        "syn",
+        "connect",
+        "service",
+        "udp",
+        "scripts",
+        "aggressive",
+        "os",
+        "discovery",
+        "fragment",
+        "no-dns",
+        "no-ping",
+    ];
+    tokens
+        .iter()
+        .filter(|arg| arg.starts_with('-'))
+        .any(|arg| {
+            let flag = arg.trim_start_matches('-');
+            let flag = flag.split('=').next().unwrap_or(flag);
+            LONG.contains(&flag)
+                || NMAP_SWITCHES
+                    .iter()
+                    .any(|(k, _)| *k == flag && *k != "sT" && *k != "Pn")
+        })
 }
 
 pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
@@ -175,6 +204,31 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (long, None),
             };
+            let takes_value = matches!(
+                name,
+                "ports"
+                    | "top"
+                    | "top-ports"
+                    | "timing"
+                    | "threads"
+                    | "timeout"
+                    | "output"
+                    | "dirs"
+                    | "lhost"
+                    | "host"
+                    | "lport"
+                    | "port"
+                    | "payload"
+                    | "format"
+                    | "token"
+                    | "obfuscate"
+                    | "profile"
+                    | "script"
+                    | "args"
+            );
+            if inline.is_some() && !takes_value {
+                bail!("--{name} takes no value");
+            }
             let mut value = |what: &str| -> Result<String> {
                 if let Some(v) = inline.clone() {
                     return Ok(v);
@@ -192,7 +246,13 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                 "decrypt" => o.decrypt = true,
                 "ports" => o.ports = Some(value("ports")?),
                 "top" | "top-ports" => o.top = Some(value("top")?.parse().context("--top")?),
-                "timing" => o.timing = Some(value("timing")?.parse().context("--timing")?),
+                "timing" => {
+                    let timing: u8 = value("timing")?.parse().context("--timing")?;
+                    if timing > 5 {
+                        bail!("--timing must be 0-5");
+                    }
+                    o.timing = Some(timing);
+                }
                 "threads" => o.threads = Some(value("threads")?.parse().context("--threads")?),
                 "timeout" => o.timeout_ms = Some(value("timeout")?.parse().context("--timeout")?),
                 "output" => o.output = Some(value("output")?),
@@ -288,8 +348,16 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
             'r' => o.dirs = Some(value('r')?),
             'F' => o.format = Some(value('F')?),
             'k' => o.token = Some(value('k')?),
-            'j' => o.json = true,
-            'd' => o.decrypt = true,
+            'j' | 'd' => {
+                if !glued.is_empty() {
+                    bail!("-{key} takes no value");
+                }
+                if key == 'j' {
+                    o.json = true;
+                } else {
+                    o.decrypt = true;
+                }
+            }
             other => bail!("unknown option -{other}"),
         }
     }
@@ -300,10 +368,21 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
 pub fn dispatch(tokens: &[String]) -> Result<String> {
     let (command, rest) = route(tokens);
     let mut opts = parse(command, rest)?;
+    check_options(command, &opts)?;
+    if matches!(command, "ports" | "scan") {
+        if let Some(word) = opts
+            .args
+            .iter()
+            .find(|a| fixed_command(canonical(a)).is_some())
+        {
+            bail!("{word:?} looks like a command; options follow the command: redhawk {word} <target>");
+        }
+    }
 
     match command {
         "help" => Ok(HELP.to_string()),
         "version" => Ok(format!("redhawk {}", env!("CARGO_PKG_VERSION"))),
+        "quit" | "clear" | "tui" => Ok(String::new()),
         "profiles" => {
             let mut out = String::new();
             for p in nmap::profiles() {
@@ -331,9 +410,75 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
         "listener" => listener(&mut opts),
         "exfil" => exfil_cmd(&opts),
         "c2" => c2_cmd(&opts),
-        "tui" | "interactive" => bail!("`redhawk` with no command opens the console"),
         other => bail!("unknown command: {other} (try `redhawk help`)"),
     }
+}
+
+/// Reject options a command never reads. Silent ignores hide typos and, worse,
+/// make the wrong scan look authoritative.
+fn check_options(command: &str, o: &Opts) -> Result<()> {
+    if matches!(command, "help" | "version" | "quit" | "clear" | "tui") {
+        return Ok(());
+    }
+    let host_cmd = matches!(command, "payload" | "msfvenom" | "listener" | "c2");
+    let scan_cmd = matches!(command, "ports" | "scan");
+    let json_cmd = matches!(command, "ports" | "scan" | "recon" | "web");
+    let mut bad: Vec<&str> = Vec::new();
+    if o.ports.is_some() && !scan_cmd {
+        bad.push("-p");
+    }
+    if o.top.is_some() && !scan_cmd {
+        bad.push("--top");
+    }
+    if o.timing.is_some() && !scan_cmd {
+        bad.push("-T");
+    }
+    if o.threads.is_some() && !matches!(command, "ports" | "web") {
+        bad.push("-t");
+    }
+    if o.timeout_ms.is_some() && command != "ports" {
+        bad.push("-w");
+    }
+    if o.dirs.is_some() && command != "web" {
+        bad.push("-r");
+    }
+    if o.lhost.is_some() && !host_cmd {
+        bad.push("-l");
+    }
+    if o.lport.is_some() && !host_cmd {
+        bad.push("-P");
+    }
+    if o.payload.is_some() && !matches!(command, "payload" | "msfvenom" | "listener") {
+        bad.push("-p/--payload");
+    }
+    if o.format.is_some() && command != "msfvenom" {
+        bad.push("-F");
+    }
+    if o.token.is_some() && command != "c2" {
+        bad.push("-k");
+    }
+    if o.obfuscate.is_some() && command != "payload" {
+        bad.push("--obfuscate");
+    }
+    if o.profile.is_some() && command != "scan" {
+        bad.push("--profile");
+    }
+    if o.decrypt && command != "exfil" {
+        bad.push("-d");
+    }
+    if o.json && !json_cmd {
+        bad.push("-j");
+    }
+    for a in &o.nmap_args {
+        // The native scanner is always a connect scan with discovery off.
+        if command != "scan" && a != "-sT" && a != "-Pn" {
+            bad.push(a.as_str());
+        }
+    }
+    if let Some(first) = bad.first() {
+        bail!("{command} does not take {first}");
+    }
+    Ok(())
 }
 
 fn emit(opts: &Opts, text: String) -> Result<String> {
@@ -372,15 +517,25 @@ fn ports(opts: &Opts) -> Result<String> {
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or_else(|| timeout_ms_for(opts.timing)).max(50));
 
     let mut reports = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
     for target in &opts.args {
-        reports.push(portscan::scan(target, &selected, threads, timeout)?);
+        match portscan::scan(target, &selected, threads, timeout) {
+            Ok(report) => reports.push(report),
+            Err(e) => failures.push(format!("{target}: {e:#}")),
+        }
+    }
+    if reports.is_empty() {
+        bail!("{}", failures.join("\n"));
+    }
+    if opts.json && !failures.is_empty() {
+        bail!("some targets failed, refusing partial JSON:\n{}", failures.join("\n"));
     }
     store::append_history(
         "ports",
         &opts.args.join(","),
         &format!("{} ports, {} open", selected.len(), reports.iter().map(|r| r.open.len()).sum::<usize>()),
     );
-    let text = if opts.json {
+    let mut text = if opts.json {
         if reports.len() == 1 {
             as_json(&reports[0])?
         } else {
@@ -389,6 +544,9 @@ fn ports(opts: &Opts) -> Result<String> {
     } else {
         reports.iter().map(portscan::format).collect()
     };
+    for failure in &failures {
+        text.push_str(&format!("failed: {failure}\n"));
+    }
     emit(opts, text)
 }
 
@@ -415,36 +573,47 @@ fn scan(opts: &Opts) -> Result<String> {
         bail!("usage: redhawk scan [options] <target...>   (-sV -sC -p 1-1024 -T4)");
     }
     let mut args: Vec<String> = match &opts.profile {
-        Some(id) => nmap::profile(id)
-            .ok_or_else(|| anyhow!("unknown profile: {id} (try `redhawk profiles`)"))?
-            .args
-            .split_whitespace()
-            .map(str::to_string)
-            .collect(),
+        Some(id) => {
+            let profile = nmap::profile(id)
+                .ok_or_else(|| anyhow!("unknown profile: {id} (try `redhawk profiles`)"))?;
+            nmap::effective_args(&profile)
+                .split_whitespace()
+                .map(str::to_string)
+                .collect()
+        }
         None => Vec::new(),
     };
-    let mut explicit = opts.nmap_args.clone();
+    args.extend(opts.nmap_args.iter().cloned());
+    if cfg!(windows) {
+        // Raw-socket scans and fragmentation cannot work without Npcap.
+        args.retain(|a| a != "-f");
+    }
     if let Some(spec) = &opts.ports {
         strip_option(&mut args, &["--top-ports", "-p"]);
-        explicit.push("-p".to_string());
-        explicit.push(if spec == "all" { "-".to_string() } else { spec.clone() });
+        args.push("-p".to_string());
+        args.push(if spec == "all" { "-".to_string() } else { spec.clone() });
     }
     if let Some(t) = opts.timing {
         strip_option(&mut args, &["-T"]);
-        explicit.push(format!("-T{t}"));
+        args.push(format!("-T{t}"));
     }
-    args.extend(explicit);
-
+    let top = opts.top.unwrap_or(1000);
+    if top == 0 || top > 65535 {
+        bail!("--top must be 1-65535");
+    }
+    const TYPES: &[&str] = &["-sS", "-sT", "-sU", "-sn", "-sA", "-A"];
+    if !args.iter().any(|a| TYPES.contains(&a.as_str())) {
+        args.push(if cfg!(windows) { "-sT" } else { "-sS" }.to_string());
+    }
+    if !args.iter().any(|a| a.starts_with("-T")) {
+        args.push("-T4".to_string());
+    }
     let has_ports = args
         .iter()
         .any(|a| a == "-p" || a.starts_with("-p") || a == "--top-ports");
-    let discovery = args.iter().any(|a| a == "-sn");
-    if args.is_empty() {
-        args = ["-sS", "-T4"].iter().map(|s| s.to_string()).collect();
-    }
-    if !has_ports && !discovery {
+    if !has_ports && !args.iter().any(|a| a == "-sn") {
         args.push("--top-ports".to_string());
-        args.push(opts.top.unwrap_or(1000).to_string());
+        args.push(top.to_string());
     }
 
     let base = nmap::Profile {
@@ -465,6 +634,8 @@ fn scan(opts: &Opts) -> Result<String> {
         } else {
             as_json(&results)?
         }
+    } else if results.is_empty() {
+        format!("no hosts up ({} target(s))\n", opts.args.len())
     } else {
         nmap::format_all(&results)
     };
@@ -591,16 +762,38 @@ fn exfil_cmd(opts: &Opts) -> Result<String> {
     Ok(format!("{} ({} bytes)", out.display(), size))
 }
 
+/// Parse `PORT`, `HOST:PORT` or `[v6]:PORT`. A bare IPv6 literal has no port
+/// separator, so it is rejected instead of being read as host `:` port `1`.
+pub fn split_hostport(spec: &str) -> Option<(String, u16)> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    if let Some(rest) = spec.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:")?;
+        return Some((host.to_string(), port.parse().ok()?));
+    }
+    if spec.chars().all(|c| c.is_ascii_digit()) {
+        return Some(("127.0.0.1".to_string(), spec.parse().ok()?));
+    }
+    let (host, port) = spec.rsplit_once(':')?;
+    if host.is_empty() || host.ends_with(':') {
+        return None;
+    }
+    Some((host.to_string(), port.parse().ok()?))
+}
+
 fn c2_cmd(opts: &Opts) -> Result<String> {
-    let (host, port) = match opts.args.first().and_then(|s| s.rsplit_once(':')) {
-        Some((h, p)) => (
-            if h.is_empty() { "127.0.0.1" } else { h },
-            p.parse::<u16>().context("c2 port")?,
-        ),
-        None => match opts.args.first() {
-            Some(port) => ("127.0.0.1", port.parse::<u16>().context("c2 port")?),
-            None => (opts.lhost.as_deref().unwrap_or("127.0.0.1"), opts.lport.unwrap_or(8080)),
-        },
+    let (host, port) = match (&opts.lhost, opts.lport) {
+        (Some(host), Some(port)) => (host.clone(), port),
+        (host_flag, port_flag) => {
+            let (spec_host, spec_port) = match opts.args.first() {
+                Some(spec) => split_hostport(spec)
+                    .ok_or_else(|| anyhow!("c2: use PORT, HOST:PORT or [v6]:PORT"))?,
+                None => ("127.0.0.1".to_string(), 8080),
+            };
+            (host_flag.clone().unwrap_or(spec_host), port_flag.unwrap_or(spec_port))
+        }
     };
     let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
     c2::run_blocking(&host, port, opts.token.clone())?;
@@ -656,17 +849,21 @@ COMMANDS
   services   nmap-services lookup
   profiles   list nmap scan profiles
   c2         token-gated HTTP listener
+  clear      clear the console output
+  quit       leave the console
 
 TARGET OPTIONS
   -p <spec>     ports: 22,80 · 1-1024 · - (all)        ports, scan
   --top <n>     nmap top-ports count (default 1000)     ports, scan
-  -T <0-5>      timing template: threads + timeout
-  -t <n>        threads                                 ports, web
+  -T <0-5>      timing template: threads + timeout      ports, scan
+  -t <n>        threads                                 ports, scan, web
   -w <ms>       connect timeout                         ports
   -r <file>     wordlist for directory brute-force      web
 
-SCAN SWITCHES (nmap engine)
-  -sT  -sS  -sV  -sU  -sC  -A  -O  -Pn  -sn  -f  -n
+SCAN SWITCHES (nmap engine, long forms in parentheses)
+  -sT (--connect)  -sS (--syn)  -sV (--service)  -sU (--udp)
+  -sC (--scripts)  -A (--aggressive)  -O (--os)  -Pn (--no-ping)
+  -sn (--discovery)  -f (--fragment)  -n (--no-dns)
   --script <category>   --profile <id>   --args \"<raw nmap flags>\"
 
 OUTPUT
@@ -687,7 +884,8 @@ EXAMPLES
   redhawk web -r words.txt https://lab.local
   redhawk payload bash -l 10.0.0.5 -P 4444
 
-  Every option has a --long form; `?` and `help` print this text.
+  Options follow the command word; a bare target runs `ports`.
+  `?` and `help` print this text.
 
 KEYS (console)
   Enter run   Tab complete   Up/Down history   PgUp/PgDn scroll
@@ -752,6 +950,46 @@ mod tests {
         assert!(parse("ports", &toks("-Z 10.0.0.5")).is_err());
         assert!(parse("ports", &toks("-T9 10.0.0.5")).is_err());
         assert!(parse("ports", &toks("-P 10.0.0.5")).is_err());
+    }
+
+    #[test]
+    fn long_engine_switches_route_to_the_nmap_engine() {
+        assert_eq!(command("--service 10.0.0.5"), "scan");
+        assert_eq!(command("--udp -p 53 10.0.0.5"), "scan");
+        assert_eq!(command("--discovery 10.0.0.0/24"), "scan");
+        assert_eq!(command("--profile vuln 10.0.0.5"), "scan");
+        assert_eq!(command("--no-ping 10.0.0.5"), "scan");
+    }
+
+    #[test]
+    fn flag_only_options_reject_values() {
+        assert!(parse("ports", &toks("-jT4 10.0.0.5")).is_err());
+        assert!(parse("ports", &toks("--json=1 10.0.0.5")).is_err());
+        assert!(parse("ports", &toks("--timing 9 10.0.0.5")).is_err());
+    }
+
+    #[test]
+    fn options_a_command_does_not_read_are_rejected() {
+        let decrypt = parse("ports", &toks("-d 10.0.0.5")).unwrap();
+        assert!(check_options("ports", &decrypt).is_err());
+        let lhost = parse("ports", &toks("-l 10.0.0.5 10.0.0.6")).unwrap();
+        assert!(check_options("ports", &lhost).is_err());
+        let service = parse("ports", &toks("-sV 10.0.0.5")).unwrap();
+        assert!(check_options("ports", &service).is_err());
+        let noop = parse("ports", &toks("-sT -Pn 10.0.0.5")).unwrap();
+        assert!(check_options("ports", &noop).is_ok());
+    }
+
+    #[test]
+    fn host_port_forms() {
+        assert_eq!(split_hostport("8080"), Some(("127.0.0.1".to_string(), 8080)));
+        assert_eq!(
+            split_hostport("0.0.0.0:9000"),
+            Some(("0.0.0.0".to_string(), 9000))
+        );
+        assert_eq!(split_hostport("[::1]:9000"), Some(("::1".to_string(), 9000)));
+        assert_eq!(split_hostport("::1"), None);
+        assert_eq!(split_hostport(""), None);
     }
 
     #[test]

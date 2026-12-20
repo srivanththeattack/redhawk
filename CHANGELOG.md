@@ -37,6 +37,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - nmap WSL fallback runs under `timeout`, so a killed wrapper no longer leaves nmap running inside WSL.
 - TUI C2 result preview marks truncated output.
 - Console: scroll limit uses wrapped rows (long lines no longer push output out of reach); `shellcode` generation runs off the UI thread; the busy flag clears via RAII even if a job panics; command history no longer skips entries after `Esc`; `c2 run` refuses ambiguous prefixes, strips surrounding quotes and accepts `[::1]`; `ports` rejects a non-numeric top-N; `listener`/`msfvenom` reject whitespace in payload/format/output.
+- Long engine switches (`--service`, `--udp`, `--discovery`, `--profile`, `--args`, ...) route to the nmap scan like their short forms instead of being dropped by the native scanner; options a command does not read (`ports -l`, `ports -d`) are errors rather than silent no-ops.
+- `scan` keeps a default scan type (`-sT` on Windows, `-sS` elsewhere) and `-T4` once any flag is supplied, and applies the Windows raw-socket rewrite to `--profile` args again.
+- A discovery scan that finds nothing returns `no hosts up` instead of exiting 1.
+- Multi-target `ports` keeps completed reports when one target fails to resolve (JSON mode still refuses partial output).
+- Console `c2` parses flags: `c2 start -l host -P port -k token` works, and `c2 ::1` is rejected instead of parsed as port 1.
+- `lhost` is validated (hostname/IP characters only) before it reaches msfvenom lines, handler scripts or shell payloads.
+- `--args` also rejects `-iR`/input flags and local `.nse` script paths.
+- Console scroll resets on new output and on `Ctrl-L`; Tab completes aliases and options; job busy guard is held by the worker thread, so jobs no longer overlap.
+- `redhawk quit`/`clear` exit 0; piping to `head` no longer panics on a closed stdout.
 
 ---
 

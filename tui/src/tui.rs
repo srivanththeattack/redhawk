@@ -82,7 +82,12 @@ impl App {
     fn poll(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Log(t) => self.push_log(t),
+                Msg::Log(t) => {
+                    self.push_log(t);
+                    // New output wins: the pane behaves like msfconsole rather
+                    // than leaving the user pinned mid-history.
+                    self.scroll_up = 0;
+                }
                 Msg::Done => self.busy = false,
             }
         }
@@ -101,7 +106,10 @@ impl App {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Char('c') | KeyCode::Char('d') => self.quit = true,
-                KeyCode::Char('l') => self.log.clear(),
+                KeyCode::Char('l') => {
+                    self.log.clear();
+                    self.scroll_up = 0;
+                }
                 _ => {}
             }
             return;
@@ -130,17 +138,23 @@ impl App {
     }
 
     fn complete(&mut self) {
-        let first = self.input.split_whitespace().next().unwrap_or("");
-        if self.input.contains(' ') || first.is_empty() {
+        let line = self.input.trim_end();
+        let start = line.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+        let word = &line[start..];
+        if word.is_empty() {
             return;
         }
-        let matches: Vec<&str> = cli::COMMANDS
-            .iter()
-            .copied()
-            .filter(|c| c.starts_with(first))
-            .collect();
+        let pool: &[&str] = if word.starts_with('-') {
+            cli::OPTIONS
+        } else if start == 0 {
+            cli::COMMANDS
+        } else {
+            return;
+        };
+        let matches: Vec<&str> = pool.iter().copied().filter(|c| c.starts_with(word)).collect();
         match matches.as_slice() {
-            [one] => self.input = format!("{one} "),
+            [one] if start == 0 => self.input = format!("{one} "),
+            [one] => self.input = format!("{}{one}", &line[..start]),
             [] => {}
             many => self.push_log(format!("matches: {}", many.join(" "))),
         }
@@ -226,13 +240,17 @@ impl App {
             return;
         }
         let tx = self.tx.clone();
-        let _done = JobDone(tx.clone());
-        std::thread::spawn(move || match cli::dispatch(&tokens) {
-            Ok(text) => {
-                let _ = tx.send(Msg::Log(text));
-            }
-            Err(e) => {
-                let _ = tx.send(Msg::Log(format!("{e:#}")));
+        std::thread::spawn(move || {
+            // Guard lives in the worker: it clears `busy` when the job ends,
+            // including on panic, but not before the job has finished.
+            let _done = JobDone(tx.clone());
+            match cli::dispatch(&tokens) {
+                Ok(text) => {
+                    let _ = tx.send(Msg::Log(text));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Log(format!("{e:#}")));
+                }
             }
         });
     }
@@ -246,8 +264,15 @@ impl App {
         true
     }
 
-    fn c2_command(&mut self, args: &[String]) {
-        match args.first().map(String::as_str) {
+    fn c2_command(&mut self, tokens: &[String]) {
+        let opts = match cli::parse("c2", tokens) {
+            Ok(o) => o,
+            Err(e) => {
+                self.push_log(format!("c2: {e}"));
+                return;
+            }
+        };
+        match opts.args.first().map(String::as_str) {
             None | Some("status") => match &self.c2 {
                 Some(server) => {
                     let agents = server.agents();
@@ -260,7 +285,12 @@ impl App {
                 }
                 None => self.push_log("c2 stopped".to_string()),
             },
-            Some("start") => self.start_c2(args.get(1).map(String::as_str).unwrap_or("")),
+            Some("start") => self.start_c2(
+                opts.lhost.as_deref(),
+                opts.lport,
+                opts.token.clone(),
+                opts.args.get(1).map(String::as_str),
+            ),
             Some("stop") => {
                 if let Some(mut server) = self.c2.take() {
                     server.stop();
@@ -309,12 +339,12 @@ impl App {
                 None => self.push_log("c2 not running".to_string()),
             },
             Some("run") => {
-                if args.len() < 3 {
+                if opts.args.len() < 3 {
                     self.push_log("usage: c2 run <agent|all> <command>".to_string());
                     return;
                 }
-                let target = &args[1];
-                let command = args[2..].join(" ");
+                let target = &opts.args[1];
+                let command = opts.args[2..].join(" ");
                 let Some(server) = &self.c2 else {
                     self.push_log("c2 not running".to_string());
                     return;
@@ -347,41 +377,46 @@ impl App {
         }
     }
 
-    fn start_c2(&mut self, spec: &str) {
+    fn start_c2(
+        &mut self,
+        host: Option<&str>,
+        port: Option<u16>,
+        token: Option<String>,
+        spec: Option<&str>,
+    ) {
         if self.c2.is_some() {
             self.push_log("c2 already running".to_string());
             return;
         }
-        let spec = spec.trim();
-        let (host, port) = if spec.is_empty() {
-            ("127.0.0.1".to_string(), 8080u16)
-        } else if let Some((h, p)) = spec.rsplit_once(':') {
-            let host = if h.is_empty() { "127.0.0.1".to_string() } else { h.to_string() };
-            let Ok(port) = p.parse::<u16>() else {
-                self.push_log(format!("c2: invalid port in {spec:?}"));
-                return;
-            };
-            (host, port)
-        } else {
-            let Ok(port) = spec.parse::<u16>() else {
-                self.push_log(format!("c2: invalid port {spec:?} (use PORT or HOST:PORT)"));
-                return;
-            };
-            ("127.0.0.1".to_string(), port)
+        let (spec_host, spec_port) = match spec {
+            Some(spec) => match cli::split_hostport(spec) {
+                Some(v) => v,
+                None => {
+                    self.push_log(format!(
+                        "c2: bad address {spec:?} (use PORT, HOST:PORT or [v6]:PORT)"
+                    ));
+                    return;
+                }
+            },
+            None => ("127.0.0.1".to_string(), 8080),
         };
-        let host = host.trim_start_matches('[').trim_end_matches(']').to_string();
+        let host = host.map(str::to_string).unwrap_or(spec_host);
+        let port = port.unwrap_or(spec_port);
         if port == 0 {
             self.push_log("c2: port must be 1-65535".to_string());
             return;
         }
-        let token = c2::generate_token();
+        let generated = token.is_none();
+        let token = token.unwrap_or_else(c2::generate_token);
         let (ctx, crx) = channel::<String>();
         match c2::C2Server::start(&host, port, Some(token.clone()), ctx) {
             Ok(server) => {
                 self.c2 = Some(server);
                 self.c2_rx = Some(crx);
                 self.push_log(format!("c2 listening on {host}:{port}"));
-                self.push_log(format!("token: {token}"));
+                if generated {
+                    self.push_log(format!("token: {token}"));
+                }
                 self.push_log("agents must send X-RedHawk-Token on every request".to_string());
                 store::append_history("c2", &format!("{host}:{port}"), "listener started");
             }
