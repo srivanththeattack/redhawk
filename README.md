@@ -62,13 +62,14 @@ redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
 redhawk recon <target>                   WHOIS + DNS + subdomain sweep
 redhawk web <url> [-r wordlist]          nikto-style checks / dir brute-force
 redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
-redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] [-o FILE]
+redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] -o FILE
 redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
 redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>             nmap-services lookup
 redhawk profiles                         list nmap profiles
 redhawk c2 [host:port] [-l host] [-P port] [-k token]
 redhawk phish [flags]                     RedHawk Phish (evilginx2 fork)
+redhawk handler -l <lhost> -P <lport>     native reverse-shell handler
 ```
 
 Target options: `-p <spec>` (`22,80` · `1-1024` · `-` for all 65535),
@@ -81,8 +82,8 @@ Scan switches mapped straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f
 matching msfvenom's own flag.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
-`shellcode` (msfvenom), `msf` (msfvenom command), `msf-handler` (resource
-script).
+`shellcode` (msfvenom), `msf` (native C array of the default Windows x64
+reverse shell), `msf-handler` (resource script).
 
 ## Interactive console
 
@@ -122,6 +123,17 @@ and `<script>` injection) are implemented in Rust via cgo: ~29x faster on a
 14 KB body, with a fix for `$` expansion in injected scripts. Requires Go and
 gcc to build; the installer skips it if either is missing. Details in
 `phish/README.md`.
+
+### Metasploit replacement
+
+`msf/` (`redhawk-msf`) ports the Metasploit pieces the suite needs to Rust:
+eight `shell_reverse_tcp`/`shell_bind_tcp` payloads for Linux and Windows, the
+same LHOST/LPORT patching, ELF/EXE wrapping, `c`/`csharp`/`python`/`bash`/`hex`/
+`base64` output, and a native reverse handler (`redhawk handler`). Binary
+formats require `-o`; bind payloads ignore `-l`. Payload templates come from
+rapid7/metasploit-framework (BSD-3-Clause). Meterpreter and staged payloads are
+out of scope; `listener` still prints a Metasploit resource
+script for those. Details in `msf/README.md`.
 
 ### Ports and web checks
 

@@ -1,0 +1,11 @@
+[package]
+name = "redhawk-msf"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Native Rust Metasploit-compatible payload generator and reverse handler for RedHawk"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"

@@ -52,13 +52,14 @@ redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
 redhawk recon <target>
 redhawk web <url> [-r wordlist]
 redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
-redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] [-o FILE]
+redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] -o FILE
 redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
 redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>
 redhawk profiles
 redhawk c2 [host:port] [-l host] [-P port] [-k token]
 redhawk phish [flags]                    RedHawk Phish (evilginx2 fork)
+redhawk handler -l <lhost> -P <lport>    native reverse-shell handler
 ```
 
 `redhawk phish` execs `redhawk-phish` from the same directory (see
@@ -71,7 +72,8 @@ Scan switches go straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f -n`,
 `msfvenom` and `listener`, as in msfvenom itself.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
-`shellcode` (msfvenom), `msf`, `msf-handler`.
+`shellcode` (msfvenom), `msf` (native C array), `msf-handler`. `msfvenom`
+binary formats require `-o`; bind payloads do not need `-l`.
 
 ## Interactive console
 
@@ -114,7 +116,8 @@ while the prompt waits. `quit` or EOF exits.
 - **Web** — nikto-derived checks: exposed VCS/env/backup paths, missing
   security headers, cookie flags, version banners. `-r wordlist` switches to a
   threaded directory brute-force. Uses the platform `curl`.
-- **Payload** — reverse shells, msfvenom command output, and a Metasploit
+- **Payload** — reverse shells, native `msfvenom` replacement (shellcode,
+  ELF/EXE, text formats), a native reverse handler, and a Metasploit
   `multi/handler` resource script.
 - **Exfil** — walks a directory, SHA-256 hashes each file, bundles to JSON,
   gzips, encrypts with AES-256-GCM, writes a `RHX1` container. Key comes from

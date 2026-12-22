@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "redhawk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -466,10 +466,19 @@ dependencies = [
  "dirs",
  "flate2",
  "rand",
+ "redhawk-msf",
  "roxmltree",
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "redhawk-msf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
 ]
 
 [[package]]

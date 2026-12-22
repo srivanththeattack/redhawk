@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.5.0] — 2026-12-22
+
+### Added
+- **Native Metasploit subset** (`msf/`, `redhawk-msf`): payload generation and
+  reverse handler in Rust, no Ruby/Metasploit install and no subprocess.
+  - `redhawk msfvenom` now generates shellcode/ELF/EXE itself for eight
+    Metasploit payload names (`linux/x64|x86/shell_reverse_tcp|bind_tcp`,
+    `windows/x64|/shell_reverse_tcp|bind_tcp`). Formats: `raw`, `elf`, `exe`
+    (windows/x64), `c`, `csharp`, `python`, `bash`, `hex`, `base64`.
+    Default: `windows/x64/shell_reverse_tcp`, format `exe` for `windows/x64`
+    payloads, `raw` for 32-bit Windows payloads (no exe wrapper for those),
+    `elf` for Linux ones. Binary formats (`raw`, `elf`, `exe`) require
+    `-o <file>`; bind payloads do not need `-l`.
+  - `redhawk handler -l <lhost> -P <lport>`: native reverse-shell listener,
+    bridges sessions to the terminal; `-l` must be a local IP (`0.0.0.0` for
+    all interfaces). `listener` still prints the Metasploit resource script
+    for meterpreter users.
+- Payload byte templates ported verbatim from rapid7/metasploit-framework
+  (BSD-3-Clause, `msf/LICENSE.msf`); ELF loader templates from its
+  `data/templates/`. EXITFUNC is patched to upstream's default (`process` →
+  `ExitProcess`). EXE output uses a MinGW-built 8 KiB-slot loader stub.
+- `msf/README.md` documents coverage, formats and the meterpreter exclusion.
+
+### Changed
+- `payload msf` now emits a C array of the default Windows x64 reverse shell
+  instead of a command to run elsewhere.
+
+### Verified
+- Generated Windows x64 EXE connects back to a local listener and spawns
+  `cmd.exe`; `redhawk handler` bridged the session both directions.
+- 8 crate tests plus the 13 RedHawk tests pass; clippy clean.
+
+---
+
 ## [0.4.0] — 2026-12-20
 
 ### Added
