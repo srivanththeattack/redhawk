@@ -135,6 +135,7 @@ fn fixed_command(name: &str) -> Option<&'static str> {
         "profiles" => "profiles",
         "c2" => "c2",
         "help" => "help",
+        "banner" => "banner",
         "version" => "version",
         "clear" => "clear",
         "quit" => "quit",
@@ -407,6 +408,7 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
 
     match command {
         "help" => Ok(HELP.to_string()),
+        "banner" => Ok(banner()),
         "version" => Ok(format!("redhawk {}", env!("CARGO_PKG_VERSION"))),
         "quit" | "clear" => Ok(String::new()),
         "profiles" => {
@@ -444,7 +446,7 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
 /// Reject options a command never reads. Silent ignores hide typos and, worse,
 /// make the wrong scan look authoritative.
 fn check_options(command: &str, o: &Opts) -> Result<()> {
-    if matches!(command, "help" | "version" | "quit" | "clear") {
+    if matches!(command, "help" | "banner" | "version" | "quit" | "clear") {
         return Ok(());
     }
     let host_cmd = matches!(command, "payload" | "msfvenom" | "listener" | "handler" | "c2");
@@ -1022,6 +1024,22 @@ pub fn split(line: &str) -> Result<Vec<String>> {
     Ok(tokens)
 }
 
+pub const BANNER: &str = "\
+██████╗ ███████╗██████╗ ██╗  ██╗ █████╗ ██╗    ██╗██╗  ██╗
+██╔══██╗██╔════╝██╔══██╗██║  ██║██╔══██╗██║    ██║██║ ██╔╝
+██████╔╝█████╗  ██║  ██║███████║███████║██║ █╗ ██║█████╔╝
+██╔══██╗██╔══╝  ██║  ██║██╔══██║██╔══██║██║███╗██║██╔═██╗
+██║  ██║███████╗██████╔╝██║  ██║██║  ██║╚███╔███╔╝██║  ██╗
+╚═╝  ╚═╝╚══════╝╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚═╝  ╚═╝";
+
+pub fn banner() -> String {
+    format!(
+        "{BANNER}\nRedHawk {} - offensive red teaming suite\n+ -- --=[ {} payloads ]=-- --+\n+ -- --=[ type `help` for commands, `quit` to exit ]=-- --+",
+        env!("CARGO_PKG_VERSION"),
+        redhawk_msf::payloads().filter(|p| p.supported).count()
+    )
+}
+
 pub const HELP: &str = "\
 USAGE
   redhawk                          interactive console
@@ -1041,6 +1059,7 @@ COMMANDS
   profiles   list nmap scan profiles
   c2         token-gated HTTP listener (CLI: c2 [host:port] -k token)
   phish      launch RedHawk Phish (evilginx2 fork): redhawk phish [flags]
+  banner     print the RedHawk banner
   clear      clear the screen
   quit       leave the console
 
@@ -1269,6 +1288,16 @@ mod tests {
         assert!(dispatch(&toks("msfvenom -p osx/armle/vibrate -l 1.2.3.4 -F c")).is_err());
         assert!(dispatch(&toks("msfvenom -p linux/x64/shell_reverse_tcp -l not-an-ip -P 4444 -F c")).is_err());
         assert!(dispatch(&toks("msfvenom -p linux/x64/shell_reverse_tcp -l 10.0.0.5 -P 0 -F c")).is_err());
+    }
+
+    #[test]
+    fn banner_prints_ascii_art_and_version() {
+        let b = dispatch(&toks("banner")).unwrap();
+        assert!(b.starts_with("██████╗"));
+        assert!(b.contains(env!("CARGO_PKG_VERSION")));
+        assert!(b.contains("137 payloads"));
+        assert!(b.contains("type `help`"));
+        assert!(dispatch(&toks("banner -l 1.2.3.4")).is_ok());
     }
 
     #[test]

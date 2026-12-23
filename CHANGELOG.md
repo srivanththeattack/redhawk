@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     `windows/format_all_drives`) documented in `msf/README.md`.
 - Attribution: Metasploit Framework (Rapid7, BSD-3-Clause), evilginx2 (Kuba
   Gretzky, BSD-3-Clause), nmap (GPL-2.0-or-later) credited in root README.
+- `redhawk banner` ASCII banner, also printed when the interactive console
+  starts.
 
 ---
 

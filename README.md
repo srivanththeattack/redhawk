@@ -54,7 +54,8 @@ Single-dash switches, values glued or separate (`-p22,80`, `-p 22,80`, `-T4`),
 `--long` aliases for every option.
 
 ```text
-redhawk                                  interactive console
+redhawk                                  interactive console (prints banner)
+redhawk banner                           print the RedHawk banner
 redhawk <target>                         native TCP scan, top 1000 ports
 redhawk -sV -p 1-1024 <target>           nmap-backed scan (engine switch)
 redhawk ports <target> [-p 22,80] [--top N] [-T 0-5]
@@ -106,7 +107,7 @@ services 445
 c2 start 127.0.0.1:8080 | stop | status | agents | tasks
 c2 run <agent|all> <command>
 help                                command reference
-clear | quit
+banner | clear | quit
 ```
 
 Commands run in the foreground; `c2` listener events print as `[c2] ...` lines

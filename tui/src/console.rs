@@ -14,10 +14,7 @@ struct Console {
 
 pub fn run() -> anyhow::Result<()> {
     let mut con = Console { c2: None };
-    print_out(&format!(
-        "redhawk {} - type `help` for commands, `quit` to exit",
-        env!("CARGO_PKG_VERSION")
-    ));
+    print_out(&cli::banner());
     let stdin = std::io::stdin();
     let mut line = String::new();
     loop {

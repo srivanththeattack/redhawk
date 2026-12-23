@@ -44,7 +44,8 @@ One nmap-style grammar for the binary and the console:
 `--long` alias.
 
 ```text
-redhawk                                  interactive console
+redhawk                                  interactive console (prints banner)
+redhawk banner                           print the RedHawk banner
 redhawk <target>                         native TCP scan, top 1000 ports
 redhawk -sV -p 1-1024 <target>           nmap-backed scan
 redhawk ports <target> [-p 22,80] [--top N] [-T 0-5]
