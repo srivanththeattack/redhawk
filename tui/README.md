@@ -52,7 +52,8 @@ redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
 redhawk recon <target>
 redhawk web <url> [-r wordlist]
 redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
-redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] -o FILE
+redhawk msfvenom [-l IP] [-P PORT] [-p PAYLOAD] [-F FORMAT] [-o FILE] [options]
+redhawk msfvenom -L                    list supported/unsupported payloads
 redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
 redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>
@@ -72,8 +73,16 @@ Scan switches go straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f -n`,
 `msfvenom` and `listener`, as in msfvenom itself.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
-`shellcode` (msfvenom), `msf` (native C array), `msf-handler`. `msfvenom`
-binary formats require `-o`; bind payloads do not need `-l`.
+`shellcode` (msfvenom), `msf` (native C array), `msf-handler`.
+
+`msfvenom` covers 137 of 325 upstream singles payloads; `-L` lists supported
+and unsupported entries with reasons. Payload options: `--cmd`, `--exitfunc`,
+`--tag`, `--shell`, `--argv0`, `--shellpath`, `--rhost`, `--ahost`, `--cport`,
+`--scopeid`, `--dll`. Options the chosen payload does not read are rejected.
+Binary formats (`raw`, `elf`, `exe`) require `-o`; `-l`/`-P` are omitted when
+the payload does not need them (bind payloads, constants). Default format:
+`exe` for `windows/x64`, `elf` for Linux x64/x86, `raw` otherwise. Details in
+`../msf/README.md`.
 
 ## Interactive console
 

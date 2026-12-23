@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "redhawk"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "redhawk-msf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",

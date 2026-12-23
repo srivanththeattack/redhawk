@@ -62,7 +62,8 @@ redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
 redhawk recon <target>                   WHOIS + DNS + subdomain sweep
 redhawk web <url> [-r wordlist]          nikto-style checks / dir brute-force
 redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
-redhawk msfvenom -l IP -P PORT [-p PAYLOAD] [-F FORMAT] -o FILE
+redhawk msfvenom [-l IP] [-P PORT] [-p PAYLOAD] [-F FORMAT] [-o FILE] [options]
+redhawk msfvenom -L                     list supported/unsupported payloads
 redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
 redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>             nmap-services lookup
@@ -126,14 +127,30 @@ gcc to build; the installer skips it if either is missing. Details in
 
 ### Metasploit replacement
 
-`msf/` (`redhawk-msf`) ports the Metasploit pieces the suite needs to Rust:
-eight `shell_reverse_tcp`/`shell_bind_tcp` payloads for Linux and Windows, the
-same LHOST/LPORT patching, ELF/EXE wrapping, `c`/`csharp`/`python`/`bash`/`hex`/
-`base64` output, and a native reverse handler (`redhawk handler`). Binary
-formats require `-o`; bind payloads ignore `-l`. Payload templates come from
-rapid7/metasploit-framework (BSD-3-Clause). Meterpreter and staged payloads are
-out of scope; `listener` still prints a Metasploit resource
-script for those. Details in `msf/README.md`.
+`msf/` (`redhawk-msf`) ports Metasploit payload generation and a reverse
+handler to Rust. A generated catalog covers all 325 upstream
+`modules/payloads/singles/*` payloads: **137 are supported natively** and
+verified byte-for-byte against Kali `msfvenom` 6.5.9 runs (685 oracle vector
+comparisons), and 188 are listed as unsupported with a reason. Supported
+payloads include shell reverse/bind/find payloads across Linux, BSD, macOS,
+Solaris, Windows, AIX and mainframe, `exec`/`loadlibrary`, `chmod`, `vibrate`,
+`say`, `format_all_drives`, and the `cmd/unix`, `cmd/windows`, `firefox`,
+`nodejs` and `r` text payloads. `redhawk msfvenom -L` prints the full supported
+and unsupported list.
+
+`redhawk msfvenom` accepts `-p <payload>`, `-F <format>`, `-l <lhost>`,
+`-P <lport>`, positional `<lhost> <lport>` (or lone `<lport>` for bind
+payloads), and payload options `--cmd`, `--exitfunc`, `--tag`, `--shell`,
+`--argv0`, `--shellpath`, `--rhost`, `--ahost`, `--cport`, `--scopeid` and
+`--dll`. Options the chosen payload does not read are rejected. Formats:
+`raw`, `elf`, `exe` (windows/x64), `c`, `csharp`, `python`, `bash`, `hex`,
+`base64`; binary formats take `-o <file>`. Default format is `exe` for
+`windows/x64`, `elf` for Linux x64/x86, `raw` otherwise. `redhawk handler -l
+<lhost> -P <lport>` is a native listener; `listener` still prints a Metasploit
+resource script for meterpreter. Payload templates and loader data come from
+[rapid7/metasploit-framework](https://github.com/rapid7/metasploit-framework)
+(BSD-3-Clause, `msf/LICENSE.msf`). Details, defaults and caveats in
+`msf/README.md`.
 
 ### Ports and web checks
 
@@ -179,9 +196,22 @@ not installed natively, the scan falls back to `wsl -e nmap`.
 
 ## Attribution
 
-`tui/src/data/nmap-services.tsv` is derived from nmap's `nmap-services`
-(GPL-2.0-or-later). Web checks are modelled on nikto's database and payload
-naming on Metasploit's payload scheme; no code is copied from either.
+- **Metasploit Framework** — payload templates, offset layouts, script command
+  strings, ELF loader templates and option defaults derived from
+  [rapid7/metasploit-framework](https://github.com/rapid7/metasploit-framework),
+  Copyright Rapid7, Inc., BSD-3-Clause (`msf/LICENSE.msf`). The generated
+  catalog in `msf/src/catalog.rs` is produced from and verified against those
+  modules. Meterpreter, stagers, stages, adapters, encoders and NOP generators
+  are not ported.
+- **evilginx2** — `phish/` is a fork of
+  [kgretzky/evilginx2](https://github.com/kgretzky/evilginx2) 3.3.0,
+  Copyright Kuba Gretzky, BSD-3-Clause (`phish/LICENSE`). Upstream README kept
+  as `phish/README.upstream.md`.
+- **Nmap** — `tui/src/data/nmap-services.tsv` is derived from nmap's
+  `nmap-services` (GPL-2.0-or-later). `redhawk scan` invokes nmap when
+  installed and uses its NSE categories; `ports` shares nmap-services' ranking.
+- **nikto** — web checks are modelled on nikto's database; no code is copied.
+- Payload naming follows Metasploit's payload scheme.
 
 ## Legacy Electron backend
 
