@@ -9,6 +9,7 @@
 use crate::{c2, exfil, nmap, payload, portscan, recon, services, store, webscan};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
+use std::io::IsTerminal;
 use std::time::Duration;
 
 /// Options accepted alongside any command.
@@ -176,6 +177,76 @@ fn engine(tokens: &[String]) -> bool {
         })
 }
 
+const COMMANDS: &[&str] = &[
+    "ports", "scan", "recon", "web", "payload", "msfvenom", "listener", "handler", "exfil",
+    "services", "profiles", "c2", "phish", "help", "banner", "version", "clear", "quit",
+];
+const LONG_OPTIONS: &[&str] = &[
+    "ports", "top", "top-ports", "timing", "threads", "timeout", "output", "dirs", "lhost",
+    "host", "lport", "port", "payload", "format", "token", "obfuscate", "profile", "script",
+    "args", "exitfunc", "cmd", "tag", "shell", "argv0", "rhost", "ahost", "cport", "scopeid",
+    "shellpath", "dll", "json", "decrypt", "list", "no-ping", "syn", "connect", "service",
+    "udp", "scripts", "aggressive", "os", "discovery", "fragment", "no-dns",
+];
+const SHORT_OPTIONS: &[&str] = &[
+    "p", "P", "l", "T", "t", "w", "o", "r", "F", "k", "L", "j", "d",
+];
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur[j + 1] = ((prev[j] + usize::from(ca != cb)).min(prev[j + 1] + 1)).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+fn suggest<'a>(input: &str, names: &[&'a str]) -> Option<&'a str> {
+    let max = if input.len() <= 3 { 1 } else { 2 };
+    names
+        .iter()
+        .map(|n| (edit_distance(input, n), *n))
+        .filter(|(d, n)| *d <= max && *n != input)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, n)| n)
+}
+
+fn unknown_option(flag: &str) -> anyhow::Error {
+    let long = flag.starts_with("--");
+    let name = flag.trim_start_matches('-');
+    let hint = suggest(name, if long { LONG_OPTIONS } else { SHORT_OPTIONS })
+        .map(|s| format!(" (did you mean `{}{s}`?)", if long { "--" } else { "-" }))
+        .unwrap_or_default();
+    anyhow!("unknown option {flag}{hint}; run `redhawk help` for valid options")
+}
+
+fn number<T: std::str::FromStr>(value: &str, flag: &str) -> Result<T> {
+    value
+        .parse()
+        .map_err(|_| anyhow!("{flag} expects a number, got {value:?}"))
+}
+
+fn usage_hint(command: &str) -> &'static str {
+    match command {
+        "ports" => "usage: redhawk ports [options] <target...>   (-p <spec> | --top N)",
+        "scan" => "usage: redhawk scan [options] <target...>   (-sV -sC -p 1-1024 -T4)",
+        "recon" => "usage: redhawk recon <domain|ip>",
+        "web" => "usage: redhawk web [options] <url>   (-r wordlist)",
+        "payload" => "usage: redhawk payload <kind> -l <lhost> -P <lport> [-o file] [--obfuscate base64|reverse]",
+        "msfvenom" => "usage: redhawk msfvenom [-l <lhost>] [-P <lport>] [-p payload] [-F format] [-o <file>] [payload options]   (use -L to list payloads)",
+        "listener" => "usage: redhawk listener -l <lhost> -P <lport> [-p payload] [-o file.rc]",
+        "handler" => "usage: redhawk handler -l <lhost> -P <lport>",
+        "exfil" => "usage: redhawk exfil <dir|archive> [-d] [-o file]",
+        "services" => "usage: redhawk services <port|name>",
+        _ => "run `redhawk help` for commands and options",
+    }
+}
+
 pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
     // `-p` is nmap's port spec everywhere except the Metasploit helpers,
     // where it keeps msfvenom's meaning: payload name.
@@ -236,7 +307,7 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                     | "dll"
             );
             if inline.is_some() && !takes_value {
-                bail!("--{name} takes no value");
+                bail!("--{name} takes no value (got `{token}`)");
             }
             let mut value = |what: &str| -> Result<String> {
                 if let Some(v) = inline.clone() {
@@ -247,7 +318,7 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                     i += 1;
                     Ok(v)
                 } else {
-                    bail!("--{what} needs a value")
+                    bail!("--{what} needs a value ({})", usage_hint(command))
                 }
             };
             match name {
@@ -255,20 +326,20 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                 "decrypt" => o.decrypt = true,
                 "list" => o.list_payloads = true,
                 "ports" => o.ports = Some(value("ports")?),
-                "top" | "top-ports" => o.top = Some(value("top")?.parse().context("--top")?),
+                "top" | "top-ports" => o.top = Some(number(&value("top")?, "--top")?),
                 "timing" => {
-                    let timing: u8 = value("timing")?.parse().context("--timing")?;
+                    let timing: u8 = number(&value("timing")?, "--timing")?;
                     if timing > 5 {
-                        bail!("--timing must be 0-5");
+                        bail!("--timing must be 0-5 (got {timing})");
                     }
                     o.timing = Some(timing);
                 }
-                "threads" => o.threads = Some(value("threads")?.parse().context("--threads")?),
-                "timeout" => o.timeout_ms = Some(value("timeout")?.parse().context("--timeout")?),
+                "threads" => o.threads = Some(number(&value("threads")?, "--threads")?),
+                "timeout" => o.timeout_ms = Some(number(&value("timeout")?, "--timeout")?),
                 "output" => o.output = Some(value("output")?),
                 "dirs" => o.dirs = Some(value("dirs")?),
                 "lhost" | "host" => o.lhost = Some(value("lhost")?),
-                "lport" | "port" => o.lport = Some(value("lport")?.parse().context("--lport")?),
+                "lport" | "port" => o.lport = Some(number(&value("lport")?, "--lport")?),
                 "payload" => o.payload = Some(value("payload")?),
                 "format" => o.format = Some(value("format")?),
                 "token" => o.token = Some(value("token")?),
@@ -281,8 +352,8 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                 "argv0" => o.argv0 = Some(value("argv0")?),
                 "rhost" => o.rhost = Some(value("rhost")?),
                 "ahost" => o.ahost = Some(value("ahost")?),
-                "cport" => o.cport = Some(value("cport")?.parse().context("--cport")?),
-                "scopeid" => o.scopeid = Some(value("scopeid")?.parse().context("--scopeid")?),
+                "cport" => o.cport = Some(number(&value("cport")?, "--cport")?),
+                "scopeid" => o.scopeid = Some(number(&value("scopeid")?, "--scopeid")?),
                 "shellpath" => o.shellpath = Some(value("shellpath")?),
                 "dll" => o.dll = Some(value("dll")?),
                 "script" => {
@@ -309,7 +380,7 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                     };
                     o.nmap_args.push(format!("-{short}"));
                 }
-                other => bail!("unknown option --{other}"),
+                other => return Err(unknown_option(&format!("--{other}"))),
             }
             continue;
         }
@@ -342,7 +413,7 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                 i += 1;
                 Ok(v)
             } else {
-                bail!("-{what} needs a value")
+                bail!("-{what} needs a value ({})", usage_hint(command))
             }
         };
         match key {
@@ -354,30 +425,30 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                     o.ports = Some(v);
                 }
             }
-            'P' => o.lport = Some(value('P')?.parse().context("-P lport")?),
+            'P' => o.lport = Some(number(&value('P')?, "-P")?),
             'l' => o.lhost = Some(value('l')?),
             'T' => {
-                let timing: u8 = value('T')?.parse().context("-T timing")?;
+                let timing: u8 = number(&value('T')?, "-T")?;
                 if timing > 5 {
-                    bail!("-T must be 0-5");
+                    bail!("-T must be 0-5 (got {timing})");
                 }
                 o.timing = Some(timing);
             }
-            't' => o.threads = Some(value('t')?.parse().context("-t threads")?),
-            'w' => o.timeout_ms = Some(value('w')?.parse().context("-w timeout")?),
+            't' => o.threads = Some(number(&value('t')?, "-t")?),
+            'w' => o.timeout_ms = Some(number(&value('w')?, "-w")?),
             'o' => o.output = Some(value('o')?),
             'r' => o.dirs = Some(value('r')?),
             'F' => o.format = Some(value('F')?),
             'k' => o.token = Some(value('k')?),
             'L' => {
                 if !glued.is_empty() {
-                    bail!("-L takes no value");
+                    bail!("-L takes no value (got `{token}`)");
                 }
                 o.list_payloads = true;
             }
             'j' | 'd' => {
                 if !glued.is_empty() {
-                    bail!("-{key} takes no value");
+                    bail!("-{key} takes no value (got `{token}`)");
                 }
                 if key == 'j' {
                     o.json = true;
@@ -385,7 +456,7 @@ pub fn parse(command: &str, tokens: &[String]) -> Result<Opts> {
                     o.decrypt = true;
                 }
             }
-            other => bail!("unknown option -{other}"),
+            other => return Err(unknown_option(&format!("-{other}"))),
         }
     }
 
@@ -396,6 +467,17 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
     let (command, rest) = route(tokens);
     let mut opts = parse(command, rest)?;
     check_options(command, &opts)?;
+    if command == "ports" {
+        if let Some(first) = opts.args.first() {
+            if !first.contains(['.', ':', '/', '\\']) && !first.eq_ignore_ascii_case("localhost") {
+                if let Some(s) = suggest(&first.to_ascii_lowercase(), COMMANDS) {
+                    bail!(
+                        "unknown command: {first}; did you mean `{s}`? run `redhawk help` for commands"
+                    );
+                }
+            }
+        }
+    }
     if matches!(command, "ports" | "scan") {
         if let Some(word) = opts
             .args
@@ -439,7 +521,12 @@ pub fn dispatch(tokens: &[String]) -> Result<String> {
         "handler" => handler(&mut opts),
         "exfil" => exfil_cmd(&opts),
         "c2" => c2_cmd(&opts),
-        other => bail!("unknown command: {other} (try `redhawk help`)"),
+        other => {
+            let hint = suggest(&other.to_ascii_lowercase(), COMMANDS)
+                .map(|s| format!("; did you mean `{s}`?"))
+                .unwrap_or_default();
+            bail!("unknown command: {other}{hint} run `redhawk help` for commands")
+        }
     }
 }
 
@@ -532,7 +619,7 @@ fn check_options(command: &str, o: &Opts) -> Result<()> {
         }
     }
     if let Some(first) = bad.first() {
-        bail!("{command} does not take {first}");
+        bail!("{command} does not take {first}; run `redhawk help` for valid options");
     }
     Ok(())
 }
@@ -1016,7 +1103,7 @@ pub fn split(line: &str) -> Result<Vec<String>> {
         }
     }
     if quote.is_some() {
-        bail!("unbalanced quote");
+        bail!("unbalanced quote: close the `\"` or `'` quote");
     }
     if started || !current.is_empty() {
         tokens.push(current);
@@ -1033,8 +1120,17 @@ pub const BANNER: &str = "\
 ╚═╝  ╚═╝╚══════╝╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝ ╚══╝╚══╝ ╚═╝  ╚═╝";
 
 pub fn banner() -> String {
+    banner_colored(std::io::stdout().is_terminal())
+}
+
+fn banner_colored(color: bool) -> String {
+    let art = if color {
+        format!("\x1b[1;31m{BANNER}\x1b[0m")
+    } else {
+        BANNER.to_string()
+    };
     format!(
-        "{BANNER}\nRedHawk {} - offensive red teaming suite\n+ -- --=[ {} payloads ]=-- --+\n+ -- --=[ type `help` for commands, `quit` to exit ]=-- --+",
+        "{art}\nRedHawk {} - offensive red teaming suite\n+ -- --=[ {} payloads ]=-- --+\n+ -- --=[ type `help` for commands, `quit` to exit ]=-- --+",
         env!("CARGO_PKG_VERSION"),
         redhawk_msf::payloads().filter(|p| p.supported).count()
     )
@@ -1297,7 +1393,27 @@ mod tests {
         assert!(b.contains(env!("CARGO_PKG_VERSION")));
         assert!(b.contains("137 payloads"));
         assert!(b.contains("type `help`"));
+        assert!(banner_colored(true).starts_with("\x1b[1;31m"));
+        assert!(banner_colored(false).starts_with("██████╗"));
         assert!(dispatch(&toks("banner -l 1.2.3.4")).is_ok());
+    }
+
+    #[test]
+    fn errors_suggest_corrections() {
+        let e = dispatch(&toks("scna 10.0.0.5")).unwrap_err().to_string();
+        assert!(e.contains("unknown command: scna"), "{e}");
+        assert!(e.contains("did you mean `scan`"), "{e}");
+        let e = dispatch(&toks("ports --formt c 10.0.0.5")).unwrap_err().to_string();
+        assert!(e.contains("did you mean `--format`?"), "{e}");
+        let e = parse("ports", &toks("-P abc 10.0.0.5")).unwrap_err().to_string();
+        assert!(e.contains("-P expects a number"), "{e}");
+        let e = parse("ports", &toks("-Z 10.0.0.5")).unwrap_err().to_string();
+        assert!(e.contains("unknown option -Z"), "{e}");
+        let e = check_options("ports", &parse("ports", &toks("-d 10.0.0.5")).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("ports does not take -d"), "{e}");
+        assert!(split("web \"unbalanced").unwrap_err().to_string().contains("unbalanced quote"));
     }
 
     #[test]
