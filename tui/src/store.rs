@@ -26,6 +26,49 @@ pub fn history_path() -> Result<PathBuf> {
     Ok(data_dir()?.join("history.jsonl"))
 }
 
+/// Key=value settings file: threads, timeout, timing, top.
+pub fn config_path() -> Result<PathBuf> {
+    Ok(data_dir()?.join("config"))
+}
+
+pub fn load_config() -> Result<Vec<(String, String)>> {
+    let path = config_path()?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Skip malformed lines instead of bricking every command; the next
+        // `config <key> <value>` rewrites the file without them.
+        if let Some((k, v)) = line.split_once('=') {
+            out.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    Ok(out)
+}
+
+pub fn set_config(key: &str, value: &str) -> Result<PathBuf> {
+    let path = config_path()?;
+    let mut entries = load_config()?;
+    entries.retain(|(k, _)| k != key);
+    entries.push((key.to_string(), value.to_string()));
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut text = String::new();
+    for (k, v) in entries {
+        text.push_str(&format!("{k}={v}\n"));
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, &text).with_context(|| format!("write {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| format!("replace {}", path.display()))?;
+    Ok(path)
+}
+
 pub fn append_history(kind: &str, target: &str, detail: &str) {
     let Ok(path) = history_path() else {
         return;

@@ -34,9 +34,17 @@ The catalog (`src/catalog.rs`, generated) tracks all 325 upstream
   architectures whose generator is not ported, and payloads whose oracle
   generation failed.
 
-Out of scope for now: stagers (`modules/payloads/stagers`), stages, adapters,
-encoders and NOP generators. The `listener` command still prints a Metasploit
-resource script for meterpreter users.
+- **2 staged Linux shell payloads** (`linux/x64/shell/reverse_tcp`,
+  `linux/x86/shell/reverse_tcp`): deterministic stager bytes matching the
+  Metasploit 6.5.9 layout, with LPORT/LHOST patched in place. The native
+  handler sends the matching stage after a connection when given the payload
+  name. Windows staged stagers are still unsupported because their bytes vary
+  per generation/host.
+
+Out of scope: Windows/meterpreter stagers and stages, adapters, NOP generators
+and full encoder chains. `xor`/`rc4` are byte transforms only (see Formats).
+The `listener` command still prints a Metasploit resource script for
+meterpreter users.
 
 ### Verification
 
@@ -77,12 +85,12 @@ Defaults worth knowing:
 
 `Options` (and `redhawk msfvenom` long flags): `lhost`/`-l`, `lport`/`-P`,
 `rhost`, `ahost`, `cport`, `cmd`, `exitfunc` (`process|thread|seh|none`),
-`tag`, `shell`, `argv0`, `dll`, `scopeid`, `shellpath`. For the CLI, `-l` and
-`-P` are omitted when the payload does not need them; positional targets are
-`<lhost> <lport>` or a lone `<lport>` for bind payloads. Pass
-`-p <name>` and `-F <format>`; `-L`/`--list` prints supported and unsupported
-payloads with reasons. Every explicit option not read by the chosen payload is
-an error.
+`tag`, `shell`, `argv0`, `dll`, `scopeid`, `shellpath`, `encoder`. For the CLI,
+`-l` and `-P` are omitted when the payload does not need them; positional
+targets are `<lhost> <lport>` or a lone `<lport>` for bind payloads. Pass
+`-p <name>` and `-F <format>`; `-L`/`--list` prints supported, staged and
+unsupported payloads with reasons. Every explicit option not read by the
+chosen payload is an error.
 
 `rhost` is the optional bind address (defaults to `0.0.0.0`); `ahost` feeds
 allow-list slots such as `windows/shell_hidden_bind_tcp`. `SHELL` and `ARGV0`
@@ -90,22 +98,54 @@ are 16-byte zero-padded slots and reject values of 16 bytes or longer.
 
 ## Formats
 
-`raw`, `elf` (Linux x64/x86 payloads), `exe` (Windows x64 only), `c`, `csharp`,
-`python`, `bash`, `hex`, `base64`. Defaults: `exe` for `windows/x64`
-payloads, `elf` for Linux x64/x86 payloads, `raw` otherwise. Binary formats
-need `-o <file>` in the CLI; the library returns bytes.
+`raw`, `elf` (Linux x64/x86 payloads), `exe`, `exe-service`, `dll`, `c`,
+`csharp`, `python`, `bash`, `hex`, `base64`. Defaults: `exe` for
+`windows/x64` payloads, `elf` for Linux x64/x86 payloads, `raw` otherwise.
+Binary formats need `-o <file>` in the CLI; the library returns bytes.
+Staged Linux shell payloads default to `elf` as well.
 
 ELF wrapping patches upstream's 120-byte (x64) / 84-byte (x86) loader
 templates: `p_filesz`/`p_memsz` are set to the full image size and execution
-starts at the appended payload. EXE wrapping uses `src/stub_x64.exe`, a
-MinGW-built loader (`stub/stub_x64.c`) with an 8 KiB NOP slot; the generator
-overwrites the slot with the shellcode.
+starts at the appended payload.
+
+PE wrapping uses embedded MinGW-built loader stubs with an 8 KiB NOP slot and
+a 16-byte `RHSC0001MARKER!!` sentinel at slot start; the generator overwrites
+the slot with shellcode.
+
+- `exe`: `stub_x64.exe` / `stub_x86.exe` (`stub/stub_x86.c`): allocates
+  RWX memory, copies the slot, calls it.
+- `dll`: `stub_dll_x64.dll` / `stub_dll_x86.dll` (`stub/stub_dll.c`): on
+  `DLL_PROCESS_ATTACH` spawns a thread that runs the slot.
+- `exe-service`: `stub_service_x64.exe` / `stub_service_x86.exe`
+  (`stub/stub_service.c`): registers under whatever service name the Service
+  Control Manager started it as (e.g. `sc create RedHawkService ...`); when
+  launched directly outside the SCM it runs the slot immediately.
+
+The stub binaries in `src/` are rebuilt with `stub/build.sh` (MinGW-w64
+cross compilers); the slot is a single 8192-byte `volatile` array so GCC
+cannot duplicate the marker into a constant pool.
+
+`exe`, `exe-service` and `dll` accept `windows/x64/*` and 32-bit `windows/*`
+payloads and reject non-Windows payloads. The slot size is 8192 bytes.
+
+## Encoders
+
+`-e/--encoder` / `Options.encoder` accepts two byte transforms:
+
+- `xor:<byte>` (`0-255` or `0x00-0xff`)
+- `rc4:<passphrase>` (non-empty)
+
+Neither prepends a decoder stub and neither is AV evasion. Binary containers
+(`elf`, `exe`, `exe-service`, `dll`) reject encoders; use them on `raw` or text
+formats for a custom loader.
 
 ## Handler
 
 `redhawk handler -l <lhost> -P <lport>` binds the listener, accepts sessions
 and bridges the socket to the terminal. `-l` must be a local IP address
-(`0.0.0.0` for all interfaces), never a hostname. One stdin reader is shared
+(`0.0.0.0` for all interfaces), never a hostname. With `-p
+linux/x64/shell/reverse_tcp` (or the x86 variant) each accepted connection is
+first sent the 38-byte x64 / 36-byte x86 stage, then bridged. One stdin reader is shared
 across sessions, so closing a session does not leave a second reader behind;
 writes use a 5 s timeout and happen outside the session lock. The handler is
 blocking: Ctrl+C stops it, and stdin EOF ends it after the current session
@@ -114,11 +154,14 @@ closes.
 ## Test
 
 ```sh
-cargo test        # 10 unit tests + oracle vector test (685 byte comparisons)
+cargo test        # 13 unit tests + oracle vector test (685 byte comparisons)
 ```
 
 Tests cover the full oracle vector set, default formats, generated x86
-payload, ELF header/size patching, EXE marker replacement, text formats,
+payload, ELF header/size patching, EXE/DLL/service marker replacement for x86
+and x64, staged stager layout and stage bytes, encoders, text formats,
 CPORT/SCOPEID/SHELL/ARGV0/SHELLPATH defaults, CMD requirements, rejected
 options and error paths. The generated Windows x64 EXE was verified
-end-to-end: it connects back and spawns `cmd.exe`.
+end-to-end: it connects back and spawns `cmd.exe`. Patched loader stubs were
+also loaded and executed with a returning test shellcode (x86/x64 EXE,
+x64 service, x64 DLL) to confirm the patched slot is the one the loader runs.

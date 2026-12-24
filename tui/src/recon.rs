@@ -16,6 +16,117 @@ pub struct ReconResult {
     pub addresses: Vec<String>,
     pub dns: String,
     pub subdomains: Vec<String>,
+    pub ct_subdomains: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ct_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct CtResult {
+    pub domain: String,
+    pub subdomains: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// DNS hostname: labels `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`, total <= 253.
+fn valid_domain(domain: &str) -> bool {
+    if domain.is_empty() || domain.len() > 253 {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+fn parse_ct_json(domain: &str, body: &str) -> Result<Vec<String>, String> {
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("bad crt.sh JSON: {e}"))?;
+    let rows = value.as_array().ok_or_else(|| "crt.sh returned non-array JSON".to_string())?;
+    let suffix = format!(".{}", domain.to_ascii_lowercase());
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        let names = row
+            .get("name_value")
+            .and_then(|v| v.as_str())
+            .or_else(|| row.get("common_name").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        for name in names.lines() {
+            let host = name.trim().trim_start_matches("*.").to_ascii_lowercase();
+            if host.is_empty() || (!host.ends_with(&suffix) && host != domain.to_ascii_lowercase()) {
+                continue;
+            }
+            if !valid_domain(&host) {
+                continue;
+            }
+            if host.ends_with(&suffix) || host == domain.to_ascii_lowercase() {
+                out.push(host);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Subdomains from certificate transparency logs via crt.sh.
+pub fn ct_lookup(domain: &str) -> CtResult {
+    let domain = domain.trim().trim_end_matches('.').trim_start_matches("*.").to_ascii_lowercase();
+    if !valid_domain(&domain) {
+        return CtResult {
+            domain,
+            subdomains: Vec::new(),
+            error: Some("invalid domain".to_string()),
+        };
+    }
+    let url = format!("https://crt.sh/?q=%25.{domain}&output=json");
+    match std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "-f",
+            "-g",
+            "--max-filesize",
+            "20000000",
+            "--retry",
+            "1",
+            "--retry-delay",
+            "1",
+            "-m",
+            "25",
+            "-A",
+            "RedHawk",
+            &url,
+        ])
+        .output()
+    {
+        Ok(o) if o.status.success() => match parse_ct_json(&domain, &String::from_utf8_lossy(&o.stdout)) {
+            Ok(subdomains) => CtResult {
+                domain,
+                subdomains,
+                error: None,
+            },
+            Err(e) => CtResult {
+                domain,
+                subdomains: Vec::new(),
+                error: Some(e),
+            },
+        },
+        Ok(o) => CtResult {
+            domain,
+            subdomains: Vec::new(),
+            error: Some(format!(
+                "crt.sh query failed: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+        },
+        Err(e) => CtResult {
+            domain,
+            subdomains: Vec::new(),
+            error: Some(format!("curl not found: {e}")),
+        },
+    }
 }
 
 const WORDS: &[&str] = &[
@@ -41,7 +152,11 @@ fn whois_server(server: &str, query: &str) -> Option<String> {
 
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
+        if buf.len() >= 1_048_576 || std::time::Instant::now() >= deadline {
+            break;
+        }
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -69,14 +184,17 @@ pub fn whois(target: &str) -> String {
             line.split_once(':').map(|(_, v)| v.trim().to_string())
         } else if lower.starts_with("referralserver:") {
             line.split_once(':')
-                .map(|(_, v)| v.trim().trim_start_matches("whois://").to_string())
+                .map(|(_, v)| {
+                    let s = v.trim().trim_start_matches("whois://");
+                    s.split('/').next().unwrap_or("").to_string()
+                })
         } else {
             None
         }
     });
 
     if let Some(server) = referral {
-        if !server.is_empty() && server != "whois.iana.org" {
+        if valid_domain(&server) && server != "whois.iana.org" {
             if let Some(more) = whois_server(&server, target) {
                 text.push_str(&format!("\n\n--- referral: {server} ---\n\n"));
                 text.push_str(&more);
@@ -215,6 +333,8 @@ pub fn run_all(target: &str) -> ReconResult {
         addresses,
         dns: format!("--- NS ---\n{ns}\n\n--- MX ---\n{mx}\n\n--- TXT ---\n{txt}"),
         subdomains: enumerate_subdomains(target),
+        ct_subdomains: Vec::new(),
+        ct_error: None,
     }
 }
 
@@ -249,5 +369,45 @@ pub fn format(r: &ReconResult) -> String {
             out.push('\n');
         }
     }
+    if !r.ct_subdomains.is_empty() || r.ct_error.is_some() {
+        out.push_str("\n== CERTIFICATE TRANSPARENCY ==\n");
+        if let Some(e) = &r.ct_error {
+            out.push_str(&format!("ct unavailable: {e}\n"));
+        }
+        for s in &r.ct_subdomains {
+            out.push_str(s);
+            out.push('\n');
+        }
+    }
     out
+}
+
+pub fn format_ct(r: &CtResult) -> String {
+    if let Some(e) = &r.error {
+        return format!("ct {}: {e}", r.domain);
+    }
+    let mut out = format!("{}: {} subdomain(s) from crt.sh\n", r.domain, r.subdomains.len());
+    for s in &r.subdomains {
+        out.push_str(s);
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ct_names_and_filters_domain() {
+        let body = r#"[
+            {"common_name":"example.com","name_value":"example.com\n*.example.com"},
+            {"common_name":"api.example.com","name_value":"API.example.com"},
+            {"common_name":"other.test","name_value":"evil-example.com"}
+        ]"#;
+        assert_eq!(
+            parse_ct_json("example.com", body).unwrap(),
+            vec!["api.example.com", "example.com"]
+        );
+    }
 }

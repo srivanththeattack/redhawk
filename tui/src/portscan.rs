@@ -12,6 +12,7 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,15 @@ pub struct ScanReport {
     pub duration_ms: u128,
 }
 
-pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Result<ScanReport> {
+/// `progress(done, total)` is called after each port connect attempt, from the
+/// worker threads; callers throttle their own output.
+pub fn scan(
+    host: &str,
+    ports: &[u16],
+    threads: usize,
+    timeout: Duration,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
+) -> Result<ScanReport> {
     if ports.is_empty() {
         anyhow::bail!("no ports to scan");
     }
@@ -56,6 +65,8 @@ pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Res
     let threads = threads.clamp(1, 4096).min(ports.len());
     let queue = Mutex::new(ports.iter().copied().collect::<VecDeque<u16>>());
     let found: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let total = ports.len();
+    let done = AtomicUsize::new(0);
 
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -69,6 +80,10 @@ pub fn scan(host: &str, ports: &[u16], threads: usize, timeout: Duration) -> Res
                 };
                 if TcpStream::connect_timeout(&SocketAddr::new(ip, port), timeout).is_ok() {
                     found.lock().unwrap_or_else(|e| e.into_inner()).push(port);
+                }
+                let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(cb) = progress {
+                    cb(finished, total);
                 }
             });
         }

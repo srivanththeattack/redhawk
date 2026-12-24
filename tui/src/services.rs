@@ -4,13 +4,14 @@
 //! `nmap --top-ports` uses. Keeping the same table here means the native
 //! scanner picks the same ports nmap would, without spawning nmap.
 
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// `name\tport/proto\tfrequency` rows, header lines start with `#`.
 const RAW: &str = include_str!("data/nmap-services.tsv");
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize)]
 pub struct Service {
     pub name: &'static str,
     pub port: u16,

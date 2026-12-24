@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// Paths nikto checks by default, reduced to the ones that still hit real
-/// deployments. `(path, expect_body)`.
+/// deployments.
 const CHECKS: &[&str] = &[
     "/.git/HEAD",
     "/.svn/entries",
@@ -54,6 +54,7 @@ pub struct Finding {
 pub struct WebReport {
     pub url: String,
     pub server: String,
+    pub tech: Vec<String>,
     pub findings: Vec<Finding>,
     pub checked: usize,
     pub duration_ms: u128,
@@ -63,6 +64,7 @@ struct Response {
     status: u16,
     headers: Vec<(String, String)>,
     body_len: usize,
+    body: String,
 }
 
 impl Response {
@@ -72,6 +74,22 @@ impl Response {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
+
+    fn headers_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.headers
+            .iter()
+            .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn split_http(text: &str) -> (&str, &str) {
+    match (text.find("\r\n\r\n"), text.find("\n\n")) {
+        (Some(a), Some(b)) if b < a => (&text[..b], &text[b + 2..]),
+        (Some(a), _) => (&text[..a], &text[a + 4..]),
+        (None, Some(b)) => (&text[..b], &text[b + 2..]),
+        (None, None) => (text, ""),
+    }
 }
 
 fn curl(url: &str) -> Result<Response> {
@@ -79,6 +97,7 @@ fn curl(url: &str) -> Result<Response> {
     let out = Command::new("curl")
         .args([
             "-sS",
+            "-g",
             "-k",
             "-i",
             "-m",
@@ -95,7 +114,7 @@ fn curl(url: &str) -> Result<Response> {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_ref(), ""));
+    let (head, body) = split_http(text.as_ref());
     let mut lines = head.lines();
     let status = lines
         .next()
@@ -110,7 +129,62 @@ fn curl(url: &str) -> Result<Response> {
         status,
         headers,
         body_len: body.len(),
+        body: body.chars().take(65536).collect(),
     })
+}
+
+fn add_tech(out: &mut Vec<String>, label: &str) {
+    if !out.iter().any(|t| t.eq_ignore_ascii_case(label)) {
+        out.push(label.to_string());
+    }
+}
+
+fn fingerprint(r: &Response) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(server) = r.header("server") {
+        add_tech(&mut out, &format!("server: {server}"));
+    }
+    if let Some(powered) = r.header("x-powered-by") {
+        add_tech(&mut out, &format!("x-powered-by: {powered}"));
+    }
+    for cookie in r.headers_named("set-cookie") {
+        let lower = cookie.to_ascii_lowercase();
+        for (needle, label) in [
+            ("phpsessid", "PHP session"),
+            ("jsessionid", "Java session"),
+            ("asp.net_sessionid", "ASP.NET session"),
+            ("csrftoken", "Django"),
+            ("_rails", "Ruby on Rails"),
+            ("laravel_session", "Laravel"),
+            ("wordpress_", "WordPress"),
+        ] {
+            if lower.contains(needle) {
+                add_tech(&mut out, label);
+            }
+        }
+    }
+    let body = r.body.to_ascii_lowercase();
+    for (needle, label) in [
+        ("wp-content/", "WordPress"),
+        ("wp-includes/", "WordPress"),
+        ("/_next/static", "Next.js"),
+        ("__next_data__", "Next.js"),
+        ("ng-version=\"", "Angular"),
+        ("data-reactroot", "React"),
+        ("drupal.settings", "Drupal"),
+        ("sites/default/files", "Drupal"),
+        ("/media/jui/", "Joomla"),
+        ("laravel_session", "Laravel"),
+        ("jquery.min.js", "jQuery"),
+        ("jquery-", "jQuery"),
+        ("/graphql\"", "GraphQL"),
+        ("graphiql", "GraphQL"),
+    ] {
+        if body.contains(needle) {
+            add_tech(&mut out, label);
+        }
+    }
+    out
 }
 
 pub fn check(url: &str) -> Result<WebReport> {
@@ -123,6 +197,7 @@ pub fn check(url: &str) -> Result<WebReport> {
 
     let root = curl(base).with_context(|| format!("request to {base} failed"))?;
     let server = root.header("server").unwrap_or("unknown").to_string();
+    let tech = fingerprint(&root);
     let mut findings = Vec::new();
 
     if let Some(banner) = root.header("server") {
@@ -146,7 +221,7 @@ pub fn check(url: &str) -> Result<WebReport> {
             });
         }
     }
-    if let Some(cookie) = root.header("set-cookie") {
+    for cookie in root.headers_named("set-cookie") {
         let lower = cookie.to_ascii_lowercase();
         if !lower.contains("httponly") {
             findings.push(Finding {
@@ -199,6 +274,7 @@ pub fn check(url: &str) -> Result<WebReport> {
     Ok(WebReport {
         url: base.to_string(),
         server,
+        tech,
         checked: CHECKS.len() + 1,
         findings,
         duration_ms: started.elapsed().as_millis(),
@@ -217,7 +293,9 @@ pub fn brute(url: &str, wordlist: &str, threads: usize) -> Result<WebReport> {
     let paths: Vec<String> = text
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| {
+            !l.is_empty() && !l.starts_with('#') && !l.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
         .map(|l| format!("/{}", l.trim_start_matches('/')))
         .collect();
     if paths.is_empty() {
@@ -259,6 +337,7 @@ pub fn brute(url: &str, wordlist: &str, threads: usize) -> Result<WebReport> {
     Ok(WebReport {
         url: base.to_string(),
         server: String::new(),
+        tech: Vec::new(),
         findings,
         checked,
         duration_ms: started.elapsed().as_millis(),
@@ -276,8 +355,23 @@ pub fn format(report: &WebReport) -> String {
     if !report.server.is_empty() {
         out.push_str(&format!("server: {}\n", report.server));
     }
+    if !report.tech.is_empty() {
+        out.push_str(&format!("tech: {}\n", report.tech.join(", ")));
+    }
     for f in &report.findings {
         out.push_str(&format!("{:<6} {:<32} {}\n", f.status, f.path, f.detail));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_lf_only_responses() {
+        let (head, body) = split_http("HTTP/1.1 200 OK\nServer: nginx\n\nhello");
+        assert_eq!(head, "HTTP/1.1 200 OK\nServer: nginx");
+        assert_eq!(body, "hello");
+    }
 }

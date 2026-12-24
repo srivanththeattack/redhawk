@@ -6,7 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [0.6.0] — 2026-12-23
+## [0.7.0] - 2026-12-24
+
+### Added
+- **TLS audit** (`redhawk tls <host[:port]>`, `cert` alias): negotiated
+  protocol/cipher, certificate subject/issuer/dates/days-left/SANs, chain,
+  ALPN, and TLS 1.0-1.3 probes via `openssl`; curl fallback with an explicit
+  note when `openssl` is absent. JSON output supported.
+- **Certificate transparency**: `redhawk ct <domain>` and `redhawk recon --ct`
+  query crt.sh for subdomains; failures reported explicitly.
+- **Web technology fingerprint**: server, `X-Powered-By`, cookie names and
+  body markers added to the `web` report.
+- **PE container formats**: `exe` now supports 32-bit `windows/*` payloads,
+  plus `dll` (thread runs shellcode on `DLL_PROCESS_ATTACH`) and `exe-service`
+  (registers as `RedHawkService` under the SCM, runs directly outside it).
+  Embedded MinGW loader stubs for x86/x64 use an 8 KiB NOP slot; slot copies
+  are `volatile` so GCC cannot fold them into a constant pool.
+- **Staged Linux shell payloads**: `linux/x64/shell/reverse_tcp` and
+  `linux/x86/shell/reverse_tcp` stagers matching the Metasploit 6.5.9 layout;
+  `handler -p <payload>` sends the matching 38-byte/36-byte stage on connect.
+- **Encoders**: `-e/--encoder xor:<byte>|rc4:<passphrase>` for raw and text
+  formats. Byte transforms only: no decoder stub, rejected for binary
+  containers, documented as not AV evasion.
+- **Scripts, config, completions**: `run <file.rh>` executes script lines
+  (blocks `run`/`quit`/`clear`/`phish` recursion); `config` views/sets
+  `threads`, `timeout`, `timing`, `top` defaults (flags win); `completions`
+  emits bash/zsh/fish/PowerShell scripts.
+- **JSON coverage** extended to `tls`, `ct`, `services`, `profiles`,
+  `payload`, `msfvenom`, `listener`, `exfil`, `config`.
+- **Scan progress**: single-target terminal port scans print throttled
+  progress to stderr (suppressed for JSON and redirected output).
+
+### Fixed
+- Removed the unused `HashMap` import and dead `portscan::scan` wrapper
+  clippy flagged; fixed curl argv quoting and `tls` chain/issuer parsing.
+- `msfvenom` staged payloads ignore options they do not read and reject them.
+- Adversarial review fixes: curl `-g` and domain validation for `ct`/`web`,
+  WHOIS/CT response caps, TLS probe exit-status handling, IPv6 `-connect`
+  bracketing and SAN parsing, certificate verification reporting in the curl
+  path, atomic config writes and corrupt-line tolerance, LF-only HTTP parse,
+  multi-`Set-Cookie` handling, handler exit on stdin EOF and per-session error
+  isolation, service stub registers under the installed service name, inline
+  `#` comments in scripts, `handler` blocked inside scripts, `-L` rejects all
+  other options, `phish` routed as a command.
+- `.gitignore` allowlisted `msf/tests/vectors.json` so fresh clones can build
+  the oracle vector test.
+
+---
+
+## [0.6.0] - 2026-12-23
 
 ### Added
 - **Native Metasploit catalog** (`msf/`, `redhawk-msf`): 137 of 325 upstream

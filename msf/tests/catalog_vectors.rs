@@ -35,6 +35,7 @@ fn matches_metasploit_oracle_vectors() {
                 dll: s(o, "dll"),
                 scopeid: o.get("scopeid").and_then(|x| x.as_u64()).map(|x| x as u32),
                 shellpath: s(o, "shellpath"),
+                encoder: None,
             };
             let want = base64::engine::general_purpose::STANDARD
                 .decode(e.as_str().unwrap())

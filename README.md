@@ -1,8 +1,8 @@
 # RedHawk
 
 Offensive red teaming suite for the terminal. One Rust binary: recon, nmap
-scanning, payload generation, encrypted exfiltration packaging, and a
-token-gated C2 listener.
+scanning, TLS audit, certificate transparency lookup, payload generation,
+encrypted exfiltration packaging, and a token-gated C2 listener.
 
 No Electron renderer, no Python runtime, no split panes, no themes, no
 kill-chain bar, no team hub.
@@ -10,9 +10,11 @@ kill-chain bar, no team hub.
 ## Install
 
 Requires Rust and nmap. Recon also uses `nslookup`, `dig`, or `host` when
-present. On Windows a linker is required: MSVC Build Tools or the GNU
-toolchain. The install scripts build in release mode, place the binary on your
-PATH, and expose the `redhawk` command.
+present. `web`, `ct` and `tls` use `curl`; `tls` uses `openssl` when installed
+for certificate/chain/protocol probes and falls back to curl otherwise. On
+Windows a linker is required: MSVC Build Tools or the GNU toolchain. The
+install scripts build in release mode, place the binary on your PATH, and expose
+the `redhawk` command.
 
 ### Windows
 
@@ -60,18 +62,23 @@ redhawk <target>                         native TCP scan, top 1000 ports
 redhawk -sV -p 1-1024 <target>           nmap-backed scan (engine switch)
 redhawk ports <target> [-p 22,80] [--top N] [-T 0-5]
 redhawk scan <target> [-sV -sC -O -sU] [-p SPEC] [--profile X] [--args "..."]
-redhawk recon <target>                   WHOIS + DNS + subdomain sweep
-redhawk web <url> [-r wordlist]          nikto-style checks / dir brute-force
+redhawk recon <target>                   WHOIS + DNS + subdomain sweep (--ct adds crt.sh)
+redhawk web <url> [-r wordlist]          nikto-style checks / tech fingerprint / dir brute-force
+redhawk tls <host[:port]>                TLS protocol/cipher/certificate/chain/ALPN audit
+redhawk ct <domain>                      certificate transparency subdomains (crt.sh)
 redhawk payload <kind> -l IP -P PORT [-o FILE] [--obfuscate base64|reverse]
-redhawk msfvenom [-l IP] [-P PORT] [-p PAYLOAD] [-F FORMAT] [-o FILE] [options]
+redhawk msfvenom [-l IP] [-P PORT] [-p PAYLOAD] [-F FORMAT] [-e ENCODER] [-o FILE] [options]
 redhawk msfvenom -L                     list supported/unsupported payloads
 redhawk listener -l IP -P PORT [-p PAYLOAD] [-o FILE]
 redhawk exfil <dir|archive> [-d] [-o FILE]
 redhawk services <port|name>             nmap-services lookup
 redhawk profiles                         list nmap profiles
 redhawk c2 [host:port] [-l host] [-P port] [-k token]
+redhawk run <file.rh>                    run commands from a script file
+redhawk config [<key> <value>]           view/set defaults: threads, timeout, timing, top
+redhawk completions <bash|zsh|fish|powershell>
 redhawk phish [flags]                     RedHawk Phish (evilginx2 fork)
-redhawk handler -l <lhost> -P <lport>     native reverse-shell handler
+redhawk handler [-p payload] -l <lhost> -P <lport>   native reverse-shell handler
 ```
 
 Target options: `-p <spec>` (`22,80` · `1-1024` · `-` for all 65535),
@@ -80,8 +87,8 @@ Target options: `-p <spec>` (`22,80` · `1-1024` · `-` for all 65535),
 
 Scan switches mapped straight to nmap: `-sT -sS -sV -sU -sC -A -O -Pn -sn -f
 -n`, plus `--script <category>`, `--profile <id>`, `--args "<raw flags>"`.
-`-p` means the **payload name** for `payload`, `msfvenom` and `listener`,
-matching msfvenom's own flag.
+`-p` means the **payload name** for `payload`, `msfvenom`, `listener` and
+`handler`, matching msfvenom's own flag.
 
 Payload kinds: `ps1`, `ps1-enc`, `python`, `bash`, `perl`, `csharp`,
 `shellcode` (msfvenom), `msf` (native C array of the default Windows x64
@@ -100,10 +107,15 @@ you can run from the shell works as a typed line.
 ports 10.0.0.5 -p- -T5              all ports, fastest timing
 scan -sV -sC --top 500 10.0.0.5
 recon example.com
+recon --ct example.com
 web https://lab.local -r words.txt
+tls example.com
+ct example.com
 payload bash -l 10.0.0.5 -P 4444
 exfil C:\loot -o loot.enc
 services 445
+run recon.rh
+config threads 512
 c2 start 127.0.0.1:8080 | stop | status | agents | tasks
 c2 run <agent|all> <command>
 help                                command reference
@@ -144,11 +156,25 @@ and unsupported list.
 payloads), and payload options `--cmd`, `--exitfunc`, `--tag`, `--shell`,
 `--argv0`, `--shellpath`, `--rhost`, `--ahost`, `--cport`, `--scopeid` and
 `--dll`. Options the chosen payload does not read are rejected. Formats:
-`raw`, `elf`, `exe` (windows/x64), `c`, `csharp`, `python`, `bash`, `hex`,
-`base64`; binary formats take `-o <file>`. Default format is `exe` for
-`windows/x64`, `elf` for Linux x64/x86, `raw` otherwise. `redhawk handler -l
-<lhost> -P <lport>` is a native listener; `listener` still prints a Metasploit
-resource script for meterpreter. Payload templates and loader data come from
+`raw`, `elf`, `exe`, `exe-service`, `dll`, `c`, `csharp`, `python`, `bash`,
+`hex`, `base64`; binary formats take `-o <file>`. `exe`, `exe-service` and
+`dll` cover both `windows/x64` and 32-bit `windows` payloads using embedded
+MinGW loader stubs with an 8 KiB shellcode slot (`exe-service` is a
+service-aware host that also runs directly outside the SCM; `dll` runs the
+shellcode from a thread on `DLL_PROCESS_ATTACH`). Default format is `exe` for
+`windows/x64`, `elf` for Linux x64/x86, `raw` otherwise.
+
+Two Linux staged payloads are supported natively:
+`linux/x64/shell/reverse_tcp` and `linux/x86/shell/reverse_tcp`. Their stager
+bytes match the Metasploit 6.5.9 layout, and `redhawk handler -p <payload> -l
+<lhost> -P <lport>` sends the matching stage to each connection before
+bridging the session. The handler is a native listener; `listener` still
+prints a Metasploit resource script for meterpreter.
+
+`-e/--encoder` accepts `xor:<byte>` or `rc4:<passphrase>` for `raw` and text
+formats. It is a byte transform only: no decoder stub is prepended, binary
+containers reject it, and it is not an AV evasion feature. Use it to encode
+raw output for a custom loader. Payload templates and loader data come from
 [rapid7/metasploit-framework](https://github.com/rapid7/metasploit-framework)
 (BSD-3-Clause, `msf/LICENSE.msf`). Details, defaults and caveats in
 `msf/README.md`.
@@ -165,8 +191,33 @@ thread budget. Use `scan` when you need version detection, NSE, OS
 fingerprinting or UDP.
 
 `web` maps to the useful half of nikto: exposed VCS/env/backup paths, missing
-security headers, cookie flags and version banners. `--dirs` switches to a
-threaded directory brute-force.
+security headers, cookie flags and version banners. The report also includes a
+technology fingerprint from server/`X-Powered-By` headers, cookie names and
+common body markers. `--dirs`/`-r` switches to a threaded directory
+brute-force.
+
+### TLS, CT and recon depth
+
+`redhawk tls <host[:port]>` reports negotiated protocol and cipher, certificate
+subject/issuer/dates/days-left/SANs, the presented chain, ALPN, and probes for
+TLS 1.0/1.1/1.2/1.3 support when `openssl` is installed. Without `openssl` it
+falls back to `curl` and reports what curl can see, with a note explaining the
+gap. A certificate verification failure in the curl path is reported, then
+retried without verification so protocol and certificate fields are still
+filled. `redhawk ct <domain>` and `redhawk recon --ct <domain>` query crt.sh for
+subdomains from certificate transparency logs; failures are reported, not
+hidden.
+
+### Scripts, config and completions
+
+`redhawk run <file.rh>` executes one command per line with `#` comments.
+`run`, `quit`, `clear` and `phish` are rejected inside scripts. `redhawk config`
+reads or writes `threads`, `timeout` (ms), `timing` (0-5) and `top` defaults in
+the data-directory `config` file; explicit flags always win and config values
+only apply to commands that accept the option. `redhawk completions
+<bash|zsh|fish|powershell>` prints a completion script for the command, option
+and shell names. Single-target port scans print throttled progress to stderr
+when stderr is a terminal (suppressed for JSON and redirected output).
 
 ### Nmap profiles
 

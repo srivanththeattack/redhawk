@@ -13,6 +13,7 @@ mod portscan;
 mod recon;
 mod services;
 mod store;
+mod tls;
 mod webscan;
 
 use anyhow::Result;
